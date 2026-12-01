@@ -22,6 +22,7 @@ from pipecat.frames.frames import (
     FunctionCallCancelFrame,
     FunctionCallInProgressFrame,
     FunctionCallResultFrame,
+    FunctionCallsStartedFrame,
     InterruptionFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
@@ -87,8 +88,10 @@ class TurnEventObserver(BaseObserver):
         self.llm_text: list[str] = []
         self._tool_call_ids: set[str] = set()
         self._response_has_text = False
+        self._response_calls_tools = False
         self._reply_start = 0  # index into llm_text where the current response began
-        # Set when an LLM response that carried text has ended (used by scripted runs).
+        # Set when an LLM response that carried text and called no tools has ended (used by
+        # scripted runs to know the turn is answered).
         self.reply_done = asyncio.Event()
         # Set by the bot when the waiting phrase is on (harness/filler.py).
         self.filler = None
@@ -145,6 +148,7 @@ class TurnEventObserver(BaseObserver):
         elif isinstance(frame, LLMFullResponseStartFrame):
             self.replying = True
             self._response_has_text = False
+            self._response_calls_tools = False
             self._reply_start = len(self.llm_text)
             log.emit("llm_request")
         elif isinstance(frame, LLMTextFrame):
@@ -159,9 +163,16 @@ class TurnEventObserver(BaseObserver):
             if self._response_has_text:
                 # What the model wrote, so a run report can show what the agent said.
                 log.emit("reply_text", text="".join(self.llm_text[self._reply_start:]).strip())
-                self.reply_done.set()
+                # A response that also calls tools ("I'll check the fleet register") is not the
+                # answer: the LLM runs again on the results. Ending a scripted run here closed
+                # the session with the tool still running (ME4 baseline, Nov 25).
+                if not self._response_calls_tools:
+                    self.reply_done.set()
                 if self.policy:
                     self.policy.reply_ended()
+        elif isinstance(frame, FunctionCallsStartedFrame):
+            # Pipecat broadcasts this inside the response, before LLMFullResponseEndFrame.
+            self._response_calls_tools = True
         elif isinstance(frame, FunctionCallInProgressFrame):
             log.emit("tool_call_start", name=frame.function_name, args=frame.arguments)
         elif isinstance(frame, FunctionCallResultFrame):
