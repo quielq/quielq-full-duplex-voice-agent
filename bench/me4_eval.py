@@ -51,6 +51,9 @@ NOT_FOUND = re.compile(
     r"\b(document|documents|files|mention|cover|covered|find|found|information|say|listed)\b",
     re.IGNORECASE,
 )
+# The document agent's own way of saying it has no answer. A reply that says it never counts as
+# right, even when an unrelated number in it happens to match the gold.
+REFUSAL = re.compile(r"can only answer from|^(sorry, )?i (couldn't|could not|can't|cannot) find", re.IGNORECASE)
 STOP = {"the", "and", "for", "with", "that", "this", "from", "was", "were", "are", "its", "about",
         "times", "rate", "hourly", "days", "years", "months", "hours", "trucks", "php"}  # fmt: skip
 UNITS = {"thousand": 1e3, "million": 1e6, "billion": 1e9}
@@ -66,7 +69,8 @@ def words_to_numbers(text: str) -> list[float]:
     """Numbers written as words, which a reply meant to be spoken often uses: "fourteen",
     "two hundred thirty-five thousand", "one point two five"."""
     out: list[float] = []
-    words = re.findall(r"[a-z]+", text.lower().replace("-", " "))
+    # Punctuation ends a number, so "That is seven. Seven trucks" is 7 twice, not 14.
+    words = re.findall(r"[a-z]+|[.,;:!?]", text.lower().replace("-", " "))
     total = current = 0.0
     seen = False
     frac: str | None = None
@@ -125,17 +129,24 @@ def _near(gold: float, tolerance: float, found: list[float]) -> bool:
 
 def answer_ok(q: dict, reply: str) -> bool:
     if q["kind"] == "unanswerable":
-        return bool(NOT_FOUND.search(reply))
+        return bool(NOT_FOUND.search(reply) or REFUSAL.search(reply))
+    if REFUSAL.search(reply):  # "I couldn't find ... two ADB outlooks" is not the answer 2
+        return False
     if q.get("numbers"):  # every one of several numbers, e.g. two forecasts compared
         found = numbers_in(reply)
         return all(_near(g, q.get("tolerance", 0.0), found) for g in q["numbers"])
     if q.get("number") is not None:
         return _near(q["number"], q.get("tolerance", 0.0), numbers_in(reply))
-    keys = [w for w in re.findall(r"[a-z0-9]+", q["answer"].lower()) if len(w) > 2 and w not in STOP]
+    # Key words of the gold: any number ("10" in "January 10"), and words of three letters or more.
+    keys = [w for w in re.findall(r"[a-z0-9]+", q["answer"].lower())
+            if (w.isdigit() or len(w) > 2) and w not in STOP]  # fmt: skip
     if not keys:
         return False
     low = reply.lower()
-    return sum(k in low for k in keys) / len(keys) >= 0.6
+    hits = sum(bool(re.search(rf"\b{k}", low)) for k in keys)
+    # A short answer ("the sixth annual report, for 1905") needs every key word; a long one
+    # (a root cause in a sentence) may be paraphrased, so most of them.
+    return hits == len(keys) if len(keys) <= 4 else hits / len(keys) >= 0.6
 
 
 def _file_words(path: str) -> list[str]:

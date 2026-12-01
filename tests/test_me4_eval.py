@@ -77,7 +77,7 @@ def test_every_question_has_refs_unless_unanswerable(built):
 
 @pytest.mark.parametrize("text,value", [
     ("fourteen days", 14), ("two hundred thirty-five thousand", 235_000), ("one point two five times", 1.25),
-    ("PHP 1,234,500", 1_234_500), ("about 2.5 million pesos", 2_500_000), ("33.5M", 33_500_000),
+    ("PHP 1,234,500", 1_234_500), ("That is seven. Seven trucks.", 7), ("about 2.5 million pesos", 2_500_000), ("33.5M", 33_500_000),
 ])  # fmt: skip
 def test_numbers_in(text, value):
     assert value in ev.numbers_in(text)
@@ -96,6 +96,23 @@ def test_answer_numbers_and_words():
     assert not ev.answer_ok(q(number=1000.0, tolerance=0.1), "about 1,200 dollars")
     assert ev.answer_ok(q(answer="March 5, 2027", number=None), "The vote moved to March 5, 2027.")
     assert not ev.answer_ok(q(answer="March 5, 2027", number=None), "Sometime in 2027.")
+
+
+def test_a_refusal_never_counts_even_with_a_matching_number():
+    two = q(number=2, answer="2 trucks")
+    reply = "I couldn't find any plan for Iloilo. The closest were two ADB and World Bank outlooks."
+    assert not ev.answer_ok(two, reply)
+    assert not ev.answer_ok(two, "None mention it, and I can only answer from your documents. Two reports...")
+    assert ev.answer_ok(two, "Two trucks are planned for Iloilo, per slide 4.")
+
+
+def test_short_text_answers_need_every_key_word():
+    which = q(answer="the sixth annual report, for 1905", number=None)
+    assert ev.answer_ok(which, "It is the Sixth Annual Report of the Philippine Commission, 1905.")
+    assert not ev.answer_ok(which, "It is the annual report from 1905.")
+    day = q(answer="January 10, 2027", number=None)
+    assert ev.answer_ok(day, "The vote moved to January 10, 2027.")
+    assert not ev.answer_ok(day, "The vote moved to January 2027.")
 
 
 def test_unanswerable_needs_a_plain_no():
