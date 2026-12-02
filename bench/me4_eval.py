@@ -35,7 +35,9 @@ from pathlib import Path
 
 import yaml
 
-from harness.agents import Agent
+from dataclasses import replace
+
+from harness.agents import Agent, AgentStore
 from harness.bot import run_bot
 from harness.config import REPO_ROOT, load_config
 from harness.mcp_tools import TASK_SERVERS
@@ -245,9 +247,14 @@ def timings(events_path: Path) -> tuple[float | None, float | None]:
     return ms(first_audio), ms(last_reply)
 
 
-def eval_agent(folder: str, web: bool) -> tuple[Agent | None, dict[str, str]]:
-    """A document agent scoped to the corpus folder, or with ``web`` the generalist with docs and
-    the knowledge server's web search, since a document agent cannot leave its documents (ADR-039)."""
+def eval_agent(folder: str, web: bool, kind: str = "me4") -> tuple[Agent | None, dict[str, str]]:
+    """The agent that runs on the checking day: the built-in ``me4`` research agent with its own
+    prompt and tools, scoped to the corpus folder (ADR-055). ``kind="documents"`` is the earlier
+    setup, kept to compare with older runs: a document agent, or with ``web`` the generalist with
+    docs and the knowledge server, since a document agent cannot leave its documents (ADR-039)."""
+    if kind == "me4":
+        me4 = AgentStore(EVAL_DIR, load_config("mac").providers).builtins()["me4"]
+        return replace(me4, documents=[folder]), {"docs": TASK_SERVERS["docs"], "knowledge": TASK_SERVERS["knowledge"]}
     if web:
         return None, {"docs": TASK_SERVERS["docs"], "knowledge": TASK_SERVERS["knowledge"]}
     agent = Agent(id="me4_eval", name="ME4 eval", kind="documents", model="direct", color="#7ee0a1",
@@ -255,10 +262,10 @@ def eval_agent(folder: str, web: bool) -> tuple[Agent | None, dict[str, str]]:
     return agent, {"docs": TASK_SERVERS["docs"]}
 
 
-async def ask_all(cfg, questions: list[dict], folder: str, web: bool, out: Path) -> list[dict]:
+async def ask_all(cfg, questions: list[dict], folder: str, web: bool, out: Path, kind: str = "me4") -> list[dict]:
     rows = []
     for i, q in enumerate(questions, 1):
-        agent, servers = eval_agent(folder, web or q["needs_web"])
+        agent, servers = eval_agent(folder, web or q["needs_web"], kind)
         rec: dict = {"id": q["id"], "question": q["question"]}
         t0 = time.monotonic()
         try:
@@ -309,7 +316,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", help="override the model of the chosen LLM provider")
     ap.add_argument("--kind", help="only questions of this kind, e.g. csv_agg")
     ap.add_argument("--limit", type=int, help="only the first N questions")
-    ap.add_argument("--web", action="store_true", help="every question gets web search, not only web ones")
+    ap.add_argument("--agent", choices=["me4", "documents"], default="me4",
+                    help="me4: the checking-day research agent (ADR-055); documents: the earlier document agent")  # fmt: skip
+    ap.add_argument("--web", action="store_true", help="with --agent documents: every question gets web search")
     ap.add_argument("--score", type=Path, help="score an earlier run's answers file instead of asking")
     args = ap.parse_args(argv)
 
@@ -347,7 +356,8 @@ def main(argv: list[str] | None = None) -> int:
         RUNS.mkdir(parents=True, exist_ok=True)
         out = RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}-{cfg.providers['stages']['llm']}.jsonl"
         print(f"{len(questions)} questions, llm={cfg.providers['stages']['llm']}, answers to {out}")
-        rows = asyncio.run(ask_all(cfg, questions, args.folder, args.web, out))
+        print(f"agent: {args.agent}")
+        rows = asyncio.run(ask_all(cfg, questions, args.folder, args.web, out, args.agent))
 
     if not rows:
         print("no answers to score")

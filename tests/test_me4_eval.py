@@ -181,3 +181,12 @@ def test_repeated_ids_across_files_are_refused(tmp_path):
     a.write_text("questions:\n  - {id: x, kind: k, question: q, answer: a}\n")
     with pytest.raises(SystemExit):
         ev.load_questions([a, a])
+
+
+def test_the_eval_runs_the_checking_day_agent_by_default():
+    agent, servers = ev.eval_agent("me4_practice", web=False)
+    assert agent.id == "me4" and agent.kind == "research" and agent.documents == ["me4_practice"]
+    assert set(servers) == {"docs", "knowledge"}
+    old, old_servers = ev.eval_agent("me4", web=False, kind="documents")
+    assert old.kind == "documents" and set(old_servers) == {"docs"}
+

@@ -189,6 +189,12 @@
   .msg.user { align-self: flex-end; background: var(--card-2); border: 1px solid var(--line); border-bottom-right-radius: 4px; }
   .msg.agent { align-self: flex-start; background: color-mix(in srgb, var(--glow) 16%, var(--card)); border: 1px solid color-mix(in srgb, var(--glow) 35%, var(--line)); border-bottom-left-radius: 4px; }
   .msg.system { align-self: center; color: var(--muted); font-size: 13px; padding: 2px 8px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* Typed fallback (ADR-055): the same turn as a spoken one */
+  #say { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 8px 2px 2px; background: var(--bg); }
+  #say input { flex: 1; min-width: 0; margin-top: 0; }
+  #say button { padding: 0 16px; }
+  #say-note { min-height: 18px; color: var(--muted); font-size: 13px; padding: 0 4px; }
 
   /* Agent sheet: the picker and the builder */
   dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 16px;
@@ -433,6 +439,12 @@
     </div>
     <div class="tab" id="chat-box" role="tabpanel" aria-labelledby="tab-chat" hidden>
       <div id="chat" aria-live="polite"><div class="msg system">Nothing said yet</div></div>
+      <form id="say" autocomplete="off">
+        <label for="say-text" class="sr-only">Type a question</label>
+        <input type="text" id="say-text" maxlength="500" placeholder="Type instead of speaking" enterkeyhint="send">
+        <button type="submit">Send</button>
+      </form>
+      <div id="say-note" aria-live="polite"></div>
     </div>
   </aside>
 </main>
@@ -783,6 +795,17 @@
   $("cooler").addEventListener("click", () => step(-0.5));
   $("warmer").addEventListener("click", () => step(0.5));
   $("mute").addEventListener("click", () => fetch("/api/mute", { method: "POST" }));
+
+  // Typed fallback: the bot takes the line as if it were heard (ADR-055).
+  $("say").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = $("say-text").value.trim();
+    if (!text) return;
+    $("say-note").textContent = "";
+    post("/api/say", { text })
+      .then(() => { $("say-text").value = ""; })
+      .catch((err) => { $("say-note").textContent = err.message; });
+  });
 
   // Agent sheet
   function shortModel(id) {

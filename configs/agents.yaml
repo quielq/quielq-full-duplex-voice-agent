@@ -2,6 +2,8 @@
 #
 # The generalist is the full assistant with every task server. A document agent gets only
 # the docs server, scoped to its folders under data/documents, and answers only from them.
+# A research agent (built in only, ADR-055) gets the scoped docs server plus the knowledge
+# server for the web, and never the workspace.
 # Custom agents made in the face's builder live in data/agents/custom.json, never in git.
 #
 # model: "direct" keeps the run's own LLM stage (for the generalist, Haiku 5.5 on Anthropic).
@@ -66,3 +68,10 @@ agents:
     color: "#ff9a5c"
     documents: [workouts]
     description: Your workout log and training reference.
+  me4:
+    name: "ME4: Documents and Web"
+    kind: research
+    model: direct           # Haiku 5.5 on a live run; the picker can pick another per session (ADR-040)
+    color: "#ff8fab"
+    documents: [me4]        # the checking-day zip unpacks here (python -m servers.doc_index --zip)
+    description: The ME4 document zip, with tables, page citations, and the web.

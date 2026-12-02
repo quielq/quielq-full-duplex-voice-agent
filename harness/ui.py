@@ -49,6 +49,8 @@ PLAYER_SCRIPT = Path(__file__).with_name("ui_spotify.js")
 MOOD_HOLD_S = 3.0
 HISTORY_TURNS = 40
 HISTORY_CHARS = 600
+SAY_MAX_CHARS = 500  # the typed fallback (ADR-055)
+BUSY_ACTIVITIES = ("thinking", "working", "speaking")  # a reply is still being made
 TIMERS_SHOWN = 4
 # The screen's music buttons. Every tool a tap may run is in tool_policy.SCREEN_TOOLS (ADR-038).
 MUSIC_BUTTONS = {"pause": "stop_music", "play": "resume_music", "next": "next_track"}
@@ -404,6 +406,8 @@ class UiServer:
         self.on_player_status: Callable[[str, str], object] | None = None
         # Set by the bot for one session: runs a tapped tool through the tool policy.
         self.on_screen_tool: Callable[[str, dict], Awaitable[dict]] | None = None
+        # Set by the bot for one session: a typed line, taken like a final transcript (ADR-055).
+        self.on_say: Callable[[str], Awaitable[None]] | None = None
         # Set by the bot for one session: ends it so the next one starts with the new agent.
         self.on_switch: Callable[[], Awaitable[None]] | None = None
         self.agents: AgentStore | None = None
@@ -416,6 +420,7 @@ class UiServer:
         app.router.add_get("/", self._page)
         app.router.add_get("/events", self._events)
         app.router.add_post("/api/mute", self._mute)
+        app.router.add_post("/api/say", self._say)
         app.router.add_get("/spotify-player.js", self._player_script)
         app.router.add_get("/api/spotify-token", self._token)
         app.router.add_post("/api/spotify-status", self._player_status)
@@ -574,6 +579,23 @@ class UiServer:
             raise web.HTTPBadRequest(text=str(e)) from e
         return web.json_response({})
 
+    async def _say(self, request: web.Request) -> web.Response:
+        """The typed fallback (ADR-055): one line enters the turn where a heard one does, so the
+        tool policy, the read-back, and the undo window apply to it unchanged."""
+        body = await self._body(request)
+        text = str(body.get("text", "")).strip()
+        if not text:
+            raise web.HTTPBadRequest(text="type something first")
+        if len(text) > SAY_MAX_CHARS:
+            raise web.HTTPBadRequest(text=f"at most {SAY_MAX_CHARS} characters")
+        if self.on_say is None:
+            raise web.HTTPConflict(text="no session is running")
+        if self.state.activity in BUSY_ACTIVITIES:
+            raise web.HTTPConflict(text="still answering, try again when it is done")
+        self.state.activity = "thinking"  # a second Send before the turn starts is refused too
+        await self.on_say(text)
+        return web.json_response({"ok": True})
+
     async def _mute(self, request: web.Request) -> web.Response:
         self._same_site_only(request)
         if self.on_mute is None:
@@ -687,8 +709,20 @@ async def _demo(state: UiState, server: UiServer) -> None:
         playing = tool != "stop_music"
         return {"playing": playing, "now_playing": "Demo Song by The Fakes" if playing else state.music["now_playing"]}
 
+    async def say(text: str) -> None:
+        async def reply() -> None:
+            state.on_event({"event": "user_text", "text": text, "typed": True})
+            await asyncio.sleep(1.0)
+            state.on_event({"event": "first_audio_out"})
+            state.on_text("This is the demo, so nothing looked that up. With the bot running, a typed line is a turn.")
+            await asyncio.sleep(2.0)
+            state.on_event({"event": "audio_silent"})
+
+        asyncio.get_running_loop().create_task(reply())
+
     server.on_mute = toggle
     server.on_screen_tool = tap
+    server.on_say = say
     state.screen_tools = ["next_track", "resume_music", "set_light", "set_thermostat", "stop_music"]
     while True:
         for wait, event, fields in DEMO_SCRIPT:

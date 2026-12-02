@@ -1,6 +1,6 @@
 # ADR-055: The ME4 agent, documents plus the web, with citations and a typed fallback
 
-Status: proposed, Dec 2, 2026. Waiting for Quiel's approval before any code. It builds on ADR-052 (ingest), ADR-053 (tables), and ADR-054 (rerank).
+Status: accepted. Quiel approved it on Dec 2, 2026, with a typed yes allowed. Built on fakes; not yet run live or on the Pi. It builds on ADR-052 (ingest), ADR-053 (tables), and ADR-054 (rerank).
 
 ## Context
 
@@ -82,6 +82,22 @@ A new `docs/me4-checking-day.md` lists the steps on the Pi:
 ### Eval
 
 `bench.me4_eval` uses the `me4` agent by default instead of building its own, so the eval tests what runs on the day. Web questions run only when the `search` stage is real.
+
+## As built (Dec 2, 2026)
+
+- `harness/agents.py` has `RESEARCH_TOOLS` (the six document tools plus `search`, `fetch_content`, and `get_weather`), `RESEARCH_PROMPT` with `RESEARCH_PROMPT_VERSION = "r1"`, and `tools_for(agent)`. The `agent` event logs the prompt version for a research agent.
+- The kind alone grants the web. The `web: true` key from the draft is not a field, so there is one way to say it.
+- `harness/bot.py` starts the docs server scoped to the agent's folders and the knowledge server, and nothing else, for a research agent.
+- The builder still sets `kind: documents` itself, and a hand-edited custom agent of any other kind is skipped. Tested.
+- The endpoint is `POST /api/say`, next to the other face routes, not `/say`. It is same-site only, at most 500 characters, and refused with 409 while the face shows thinking, working, or speaking. It sets the face to thinking at once, so a double Send is refused too.
+- A typed line goes through the same function as a scripted text turn: the event log gets `user_text` with `typed: true`, the policy hears it first (so a typed yes or stop answers a held action), then the model. The addressing gate (ADR-016) does not apply to it, as typing is always meant for the agent.
+- `bench.me4_eval` runs the `me4` agent by default. `--agent documents` keeps the earlier setup to compare with older runs.
+- **Live rerun, Dec 2** (Mac, Haiku 5.5, all 73 questions, the `me4` agent, search still fake, on-demand vision on), run `20261202-152807-anthropic`, $0.032:
+  - Right answers: 69 of 73 (94.5 percent), up from about 57 after ADR-052 and 41 on Nov 25.
+  - Title and place cited: 61 of 73 (83.6 percent), up from 36. The scorer now reads a spoken page ("page seven"), as the prompt asks.
+  - Reply time p50 2.35 s, p90 4.0 s; first audio p50 1.8 s.
+  - The four misses: two web questions on the fake search (Tavily is not approved), one multi-document question where the model narrated between tool calls against the prompt, and one ADB question whose number search did not reach.
+- Checked on the face demo (`python -m harness.ui --demo`): a Send while the demo was speaking was refused with its reason shown, and a Send when ready put the typed line and the reply in the chat.
 
 ## Alternatives
 

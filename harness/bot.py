@@ -52,7 +52,7 @@ from pipecat.workers.runner import WorkerRunner
 
 from bench.cost_ledger import CostLedger
 from harness.context_window import ContextWindow
-from harness.agents import DOCUMENT_TOOLS, Agent, AgentStore, prompt_for, seed_documents, session_config
+from harness.agents import RESEARCH_PROMPT_VERSION, Agent, AgentStore, prompt_for, seed_documents, session_config, tools_for
 from harness.addressing import (
     ADDRESSING_PROMPT,
     Addressing,
@@ -317,10 +317,15 @@ async def run_bot(
     where mic mode opens the sound card; ``on_worker`` hands the worker out so the caller can stop it."""
     log = EventLog(cfg.path("logs_dir"))
     doc_scope = None
+    allowed_tools = tools_for(agent) if agent is not None else None
     if agent is not None:
-        log.emit("agent", id=agent.id, kind=agent.kind, model=agent.model, documents=agent.documents)
+        log.emit("agent", id=agent.id, kind=agent.kind, model=agent.model, documents=agent.documents,
+                 **({"prompt_version": RESEARCH_PROMPT_VERSION} if agent.kind == "research" else {}))  # fmt: skip
         if agent.kind == "documents":
             servers, doc_scope = {"docs": TASK_SERVERS["docs"]}, agent.documents
+        elif agent.kind == "research":  # documents plus the web, never the workspace (ADR-055)
+            servers = {"docs": TASK_SERVERS["docs"], "knowledge": TASK_SERVERS["knowledge"]}
+            doc_scope = agent.documents
     ledger = CostLedger.from_providers_config(
         cfg.providers, cfg.path("data_dir") / "cost_ledger.jsonl"
     )
@@ -391,8 +396,8 @@ async def run_bot(
         # The system prompt lives on the LLM service (system messages in LLMContext are
         # deprecated since Pipecat 1.9).
         tools = await policy.tools(clients)
-        if doc_scope is not None:  # a document agent sees its search tools and nothing else
-            tools = ToolsSchema(standard_tools=[t for t in tools.standard_tools if t.name in DOCUMENT_TOOLS])
+        if allowed_tools is not None:  # a document or research agent sees its own tools and nothing else
+            tools = ToolsSchema(standard_tools=[t for t in tools.standard_tools if t.name in allowed_tools])
         if addressing:
             tools.standard_tools.append(addressing.tool(on_silent))
         context = LLMContext(tools=tools)
@@ -529,23 +534,30 @@ async def run_bot(
                              network=network)  # fmt: skip
         )
 
-        async def text_turn(text: str) -> None:
+        async def start_text_turn(text: str, *, typed: bool = False) -> bool:
+            """A line of text as a final transcript: the policy hears it first, so a yes or a stop
+            releases a held action exactly as a spoken one does. False when the turn ends there."""
             log.next_turn()
-            log.emit("user_text", text=text)
+            log.emit("user_text", text=text, **({"typed": True} if typed else {}))
             turn_obs.reply_done.clear()
             if verdict := policy.on_transcript(text):
                 await speak(verdict.phrase)
                 if len(text.split()) <= policy.answer_max_words:
-                    return
+                    return False
                 turn_obs.reply_done.clear()
-            if addressing and not addressing.admit(text):
-                return
+            if addressing and not typed and not addressing.admit(text):
+                return False  # a typed line is always meant for the agent
             nonlocal stayed_silent
             stayed_silent = False
             await worker.queue_frame(
                 LLMMessagesAppendFrame(messages=[*screen_notes.take(), {"role": "user", "content": text}],
                                        run_llm=True)  # fmt: skip
             )
+            return True
+
+        async def text_turn(text: str) -> None:
+            if not await start_text_turn(text):
+                return
             await asyncio.wait_for(turn_obs.reply_done.wait(), reply_timeout_s)
             if not stayed_silent:
                 await _assistant_committed(context)
@@ -590,8 +602,12 @@ async def run_bot(
                 log.emit("agent_switch_requested")
                 await worker.cancel(reason="agent switch")
 
+            async def typed_line(text: str) -> None:
+                await start_text_turn(text, typed=True)
+
             ui.on_screen_tool = screen_tool
             ui.on_switch = switch_agent
+            ui.on_say = typed_line
             ui.state.screen_tools = policy.screen_tools()
 
         runner = WorkerRunner(handle_sigint=handle_sigint)
@@ -618,7 +634,7 @@ async def run_bot(
             if network:
                 await network.close()
             if ui:
-                ui.on_screen_tool = ui.on_switch = ui.on_mute = None
+                ui.on_screen_tool = ui.on_switch = ui.on_mute = ui.on_say = None
                 ui.state.screen_tools = []
                 with contextlib.suppress(ValueError):
                     log.listeners.remove(ui.state.on_event)
