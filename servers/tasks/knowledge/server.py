@@ -51,26 +51,50 @@ WEATHER_CODES = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast
                  95: "thunderstorm", 96: "thunderstorm", 99: "thunderstorm"}  # fmt: skip
 
 
-def _search_ddgs(query: str, kind: str, max_results: int) -> list[dict]:
+MAX_IMAGES = 6
+
+
+def _image_list(items: list[dict]) -> list[dict]:
+    """Image links for a page (ADR-056): http(s) only, and a few of them."""
+    return [i for i in items if urlsplit(i["url"]).scheme in ("http", "https")][:MAX_IMAGES]
+
+
+def _search_ddgs(query: str, kind: str, max_results: int, images: bool = False) -> dict:
     from ddgs import DDGS
 
-    found = getattr(DDGS(), "news" if kind == "news" else "text")(query, max_results=max_results)
-    return [{"title": r.get("title"), "url": r.get("href") or r.get("url"),
-             "snippet": r.get("body")} for r in found]  # fmt: skip
+    client = DDGS()
+    found = getattr(client, "news" if kind == "news" else "text")(query, max_results=max_results)
+    out = {"results": [{"title": r.get("title"), "url": r.get("href") or r.get("url"),
+                        "snippet": r.get("body")} for r in found]}  # fmt: skip
+    if images:
+        found = client.images(query, max_results=MAX_IMAGES)  # image, title, and the page it is on
+        out["images"] = _image_list([{"url": i.get("image") or "", "description": i.get("title") or "",
+                                      "source": i.get("url") or ""} for i in found])  # fmt: skip
+    return out
 
 
-def _search_tavily(query: str, kind: str, max_results: int) -> list[dict]:
+def _search_tavily(query: str, kind: str, max_results: int, images: bool = False) -> dict:
     import os
 
+    body = {"query": query, "max_results": max_results, "topic": "news" if kind == "news" else "general",
+            "search_depth": "basic"}  # one credit; images cost nothing extra (docs.tavily.com, Dec 3)
+    if images:
+        body |= {"include_images": True, "include_image_descriptions": True}
     r = httpx.post(
         "https://api.tavily.com/search",
         headers={"Authorization": f"Bearer {os.environ['TAVILY_API_KEY']}"},
-        json={"query": query, "max_results": max_results, "topic": "news" if kind == "news" else "general"},
+        json=body,
         timeout=HTTP_TIMEOUT_S,
     )
     r.raise_for_status()
-    return [{"title": x.get("title"), "url": x.get("url"), "snippet": x.get("content")}
-            for x in r.json().get("results", [])]  # fmt: skip
+    data = r.json()
+    out = {"results": [{"title": x.get("title"), "url": x.get("url"), "snippet": x.get("content")}
+                       for x in data.get("results", [])]}  # fmt: skip
+    if images:
+        raw = [{"url": i} if isinstance(i, str) else i for i in data.get("images", [])]  # url, or url and words
+        out["images"] = _image_list([{"url": i.get("url") or "", "description": i.get("description") or "",
+                                      "source": ""} for i in raw])  # fmt: skip
+    return out
 
 
 @mcp.tool(
@@ -80,12 +104,17 @@ def search(
     query: Annotated[str, Field(min_length=1, description="What to search for")],
     type: Annotated[Literal["web", "news"], Field(description="web, or news for recent events")] = "web",
     max_results: Annotated[int, Field(ge=1, le=10)] = 5,
+    images: Annotated[bool, Field(description="Also return a few image links, for a page you are building")] = False,
 ) -> dict:
     """Search the web or recent news."""
     stage = tool_stage("search")
     if stage == "fake":
-        return {"results": [{"title": f"Fake result for {query}", "url": "https://example.com/fake",
-                             "snippet": f"A made-up answer about {query}."}], "fake": True}  # fmt: skip
+        out = {"results": [{"title": f"Fake result for {query}", "url": "https://example.com/fake",
+                            "snippet": f"A made-up answer about {query}."}], "fake": True}  # fmt: skip
+        if images:
+            out["images"] = [{"url": "https://example.com/fake.jpg", "description": f"A made-up picture of {query}",
+                              "source": ""}]  # fmt: skip
+        return out
     backends = {"ddgs": _search_ddgs, "tavily": _search_tavily}
     if stage not in backends:
         return {"error": f"unknown search backend {stage}"}
@@ -95,11 +124,11 @@ def search(
     except SpendRefused as e:
         return {"error": str(e)}
     try:
-        results = backends[stage](query, type, max_results)
+        found = backends[stage](query, type, max_results, images)
     except Exception as e:  # noqa: BLE001, an unreachable backend is an answer the model can speak
         return {"error": f"search failed: {type_name(e)}"}
     books.record(stage, "search", 1, price(f"{stage}_per_search"))
-    return {"results": results, "note": UNTRUSTED}
+    return {**found, "note": UNTRUSTED}
 
 
 def type_name(e: Exception) -> str:

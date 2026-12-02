@@ -105,6 +105,43 @@ def test_a_long_pdf_stops_reading_once_it_has_enough(monkeypatch):
     assert pages == 100 and read == [10, 11] and len(text) > knowledge.MAX_CHARS
 
 
+def test_search_images_ask_tavily_at_basic_depth_and_keep_web_links(monkeypatch):
+    """Images for a page (ADR-056): one basic search, a few http(s) links, no other schemes."""
+    sent = {}
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"results": [{"title": "Isuzu Forward", "url": "https://isuzu.example/f", "content": "A truck."}],
+                    "images": [{"url": "https://img.example/f.jpg", "description": "A white truck"},
+                               "https://img.example/g.jpg", {"url": "javascript:alert(1)"}]
+                    + [f"https://img.example/{n}.jpg" for n in range(9)]}  # fmt: skip
+
+    def post(url, headers, json, timeout):
+        sent.clear()
+        sent.update(json)
+        return Reply()
+
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    monkeypatch.setattr(knowledge.httpx, "post", post)
+    out = knowledge._search_tavily("isuzu forward truck", "web", 3, images=True)
+    assert sent["search_depth"] == "basic" and sent["include_images"] and sent["include_image_descriptions"]
+    assert out["results"][0]["url"] == "https://isuzu.example/f"
+    assert out["images"][0] == {"url": "https://img.example/f.jpg", "description": "A white truck", "source": ""}
+    assert out["images"][1]["url"] == "https://img.example/g.jpg"
+    assert len(out["images"]) == knowledge.MAX_IMAGES and all(i["url"].startswith("https") for i in out["images"])
+    plain = knowledge._search_tavily("pi", "web", 3)
+    assert "include_images" not in sent and "images" not in plain  # a plain search asks for none
+
+
+def test_fake_search_images(monkeypatch):
+    monkeypatch.delenv("ME3_TOOL_STAGES", raising=False)
+    assert knowledge.search("truck", images=True)["images"][0]["url"].startswith("https://example.com")
+    assert "images" not in knowledge.search("truck")
+
+
 def test_every_weather_code_has_words():
     documented = [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]
     assert set(documented) <= set(knowledge.WEATHER_CODES)

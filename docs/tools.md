@@ -59,7 +59,7 @@ Each server is its own process, so a server gets only its own secrets, and a cra
 | `workspace` | `send_file` | Always a mock | Copies to `data/send_outbox` |
 | `knowledge` | `get_weather` | Real, Open-Meteo, no key | |
 | `knowledge` | `fetch_content` | Real, plain HTTP | |
-| `knowledge` | `search` | Fake | `ME3_TOOL_STAGES=search=tavily` |
+| `knowledge` | `search` | Fake. With `images=true` it also returns up to six image links for a page being built (Tavily at basic depth, ADR-056) | `ME3_TOOL_STAGES=search=tavily` |
 | `music` | `play_music`, `stop_music`, `resume_music`, `next_track`, `previous_track`, `restart_track`, `set_volume`, `get_now_playing` | Fake | `--stages music=spotify` |
 | `comms` | `send_message`, `call_contact`, `list_contacts`, `list_sent_messages` | Mock | `ME3_TOOL_STAGES=comms=bridge`, see below |
 | `lights` | `set_light`, `list_lights` | Mock | No hardware yet |
