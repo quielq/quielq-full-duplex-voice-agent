@@ -73,6 +73,7 @@ uv run python -m bench.voice_hop_probe [--frames 250]     # audio hop through th
 uv run python -m bench.task_runner --repeat 5             # task suite on fakes, no spend
 uv run python -m bench.eot_sweep --grid eot_threshold=0.7  # end-of-turn sweep on fakes, no spend (ADR-018)
 ME3_LIVE=1 uv run pytest -q tests/test_live.py            # live Gate 1, spends about $0.0014
+uv run python -m servers.doc_index --zip docs.zip [--name me4]   # unpack a document zip and run the fast pass, no spend (ADR-052)
 uv run python -m bench.me4_corpus [--rows N --filler-mb M]   # ME4 practice corpus (fictional) and gold questions in data/me4_eval
 uv run python -m bench.me4_eval [--kind csv_agg --limit N]   # ask and score them plus bench/me4_cases (real reports): answer, citation, time; fake LLM unless ME3_LIVE=1
 ```
@@ -90,6 +91,8 @@ Add `ME3_WORKSPACE_LIVE=1 ME3_TOOL_STAGES=search=tavily,delegate=anthropic,pages
 Spotify (demo only, ADR-022): register the redirect URI, run `uv run python -m bench.spotify_login` once, open the Spotify app, then add `music=spotify` to `--stages`. Audio plays in the Spotify app, not through the harness.
 
 Live mic runs refuse the built-in speakers unless `--echo-cancel` is set (WebRTC AEC, ADR-013). `uv run python -m bench.echo_probe [--talker]` measures it with no cloud calls and reads aloud through the speakers.
+
+Document ingest (ADR-052): pypdfium2, python-docx, and python-pptx read every page, slide, and sheet with its location, three parse processes, cheapest first. Scanned pages and picture-only slides wait in the index's `vision` table; `ME3_TOOL_STAGES=vision=anthropic` reads them with Haiku 5.5 under the `anthropic_vision` cap, and a page the agent reads goes first.
 
 General tools (ADR-021, ADR-024): weather and fetch are real by default, and `search` is a fake until `ME3_TOOL_STAGES=search=tavily`. File tools are real but confined to `data/workspace`, with `data/documents` read-only. `send_file` is always a mock.
 
