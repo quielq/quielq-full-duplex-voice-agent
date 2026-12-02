@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -272,3 +273,11 @@ def test_a_page_read_earlier_is_served_with_vision_off(data, monkeypatch):
     monkeypatch.setattr(docs, "_vision", None)  # the stage is off now
     page = docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=1)
     assert page["text"] == "Lease memo, page one." and page["read_from"] == "page image"
+
+
+def test_a_relative_data_dir_still_keys_files_by_absolute_path(data, monkeypatch):
+    monkeypatch.chdir(data)
+    monkeypatch.setenv("ME3_DATA_DIR", ".")
+    doc_index.fast_pass([doc_index.documents_dir() / "me4"], procs=1)
+    with doc_index.opened() as db:
+        assert all(Path(p).is_absolute() for (p,) in db.execute("SELECT path FROM files"))

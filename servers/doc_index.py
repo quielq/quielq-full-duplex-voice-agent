@@ -221,6 +221,7 @@ def fast_pass(roots: list[Path], rebuild: bool = False, procs: int = PARSE_PROCE
 
 
 def _fast_pass(roots: list[Path], rebuild: bool, procs: int, on_file) -> dict:
+    roots = [r.resolve() for r in roots]  # one key per file, whichever way ME3_DATA_DIR was written
     with opened() as db:
         if rebuild:
             for table in ("files", "chunks", "vision"):
