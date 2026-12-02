@@ -30,6 +30,7 @@ RENDER_DPI = 150
 MAX_SIDE = 1568  # the long side the API keeps without scaling down
 CONCURRENCY = 4
 ATTEMPTS = 3
+READ_TIMEOUT_S = 60.0  # a page takes a few seconds; the SDK's 10 minute default let a stalled call hold a thread
 PROMPT = (
     "This is one page of a document. Write out all of its text, in reading order, as plain text. "
     "Keep numbers, dates, names, and table rows exactly as printed; put each table row on its own "
@@ -66,7 +67,7 @@ class AnthropicVision:
         if self._client is None:
             import anthropic  # only a live pass needs the SDK and the key
 
-            self._client = anthropic.Anthropic()
+            self._client = anthropic.Anthropic(timeout=READ_TIMEOUT_S, max_retries=2)
         return self._client
 
     def read(self, images: list[Image], where: str) -> tuple[str, float]:
