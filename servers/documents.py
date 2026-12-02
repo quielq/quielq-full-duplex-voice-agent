@@ -7,6 +7,7 @@ marked ``visual``, and the vision pass in servers/vision.py reads it later.
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -16,6 +17,10 @@ TEXT_TYPES = {".txt", ".md", ".csv", ".log", ".json", ".yaml", ".yml", ".py", ".
 IMAGE_TYPES = {".png", ".jpg", ".jpeg"}
 PAGED_TYPES = {".pdf", ".pptx"}
 DOCUMENT_TYPES = TEXT_TYPES | IMAGE_TYPES | {".pdf", ".docx", ".xlsx", ".pptx"}
+# Above this a CSV is streamed into SQL and only a sample is searchable (ADR-053). ME3_LARGE_CSV_MB
+# changes it for a run; the parse processes inherit the environment.
+LARGE_CSV_BYTES = int(float(os.environ.get("ME3_LARGE_CSV_MB", "1")) * 1_000_000)
+CSV_SAMPLE_ROWS = 2_000
 SCAN_CHARS = 40  # a PDF page with less text than this and a picture on it is a scan
 SLIDE_TEXT_CHARS = 80  # a slide with a picture and less text than this besides its title is a chart
 PDFIUM = threading.RLock()  # pdfium is not thread safe: every call in a process goes through this lock
@@ -27,7 +32,9 @@ class Table:
 
     loc: str  # "", "sheet trucks", "table 2", "slide 3"
     header: list[str]
-    rows: list[list[str]]
+    rows: list[list[str]]  # every row, or for a large CSV a sample to infer the column types
+    source: str = ""  # a large CSV: the writer streams every row from this file (ADR-053)
+    row_count: int = 0  # the rows in ``source``
 
 
 @dataclass
@@ -51,6 +58,8 @@ def extract_units(path: Path) -> list[Unit]:
         return list(_xlsx_units(path))
     if kind in IMAGE_TYPES:
         return [Unit("", "", visual=True)]
+    if kind == ".csv" and path.stat().st_size > LARGE_CSV_BYTES:
+        return _large_csv_units(path)
     text = path.read_text(errors="replace")
     if kind == ".csv":
         return [Unit("", text, tables=[t for t in [_csv_table(text)] if t])]
@@ -75,6 +84,29 @@ def _csv_table(text: str) -> Table | None:
     import io
 
     return as_table("", list(csv.reader(io.StringIO(text))))
+
+
+def _large_csv_units(path: Path) -> list[Unit]:
+    """A CSV too big to hold in memory: a sample for search and for the column types, and a note
+    that sends counts and lookups to query_table. The full table is streamed in by the writer."""
+    import csv
+
+    with path.open(newline="", errors="replace") as fh:
+        reader = csv.reader(fh)
+        head = [r for _, r in zip(range(CSV_SAMPLE_ROWS + 1), reader)]
+        count = len(head) - 1 + sum(1 for r in reader if any(c.strip() for c in r))
+    table = as_table("", head)
+    if table is None:
+        return [Unit("", "")]
+    table.source, table.row_count = str(path), count
+    import io
+
+    buf = io.StringIO()
+    csv.writer(buf).writerows(head)
+    note = (f"{path.name} is a table of {count:,} rows with the columns {', '.join(table.header)}. "
+            f"Only the first {len(head) - 1:,} rows are searchable; use query_table for counts, sums, "
+            "and lookups over all of them.")  # fmt: skip
+    return [Unit("", buf.getvalue(), tables=[table]), Unit("", note)]
 
 
 def extract_text(path: Path) -> str:

@@ -128,7 +128,9 @@ def text_chunks(text: str, before: str = "") -> Iterator[tuple[str, str]]:
 def unit_chunks(path: Path, units: list[Unit]) -> Iterator[tuple[str, str, str]]:
     """(location, section, text) for every chunk. A heading carries over to the next page."""
     if path.suffix.lower() == ".csv":
-        yield from (("", "", c) for c in line_chunks(csv_rows("\n".join(u.text for u in units))))
+        if units:
+            yield from (("", "", c) for c in line_chunks(csv_rows(units[0].text)))
+        yield from (("", "", u.text) for u in units[1:] if u.text.strip())  # a large CSV's note
         return
     section = ""
     for u in units:
