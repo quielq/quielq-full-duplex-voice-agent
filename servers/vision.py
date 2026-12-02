@@ -207,6 +207,17 @@ class VisionPass:
 
     # One page now, for the agent
 
+    @staticmethod
+    def indexed(path: str, loc: str) -> str | None:
+        """What an earlier pass already read on this unit, whatever the stage is now."""
+        with doc_index.opened() as db:
+            state = db.execute("SELECT status FROM vision WHERE path = ? AND loc = ?", (path, loc)).fetchone()
+            if not state or state[0] != "done":
+                return None
+            texts = db.execute("SELECT text FROM chunks WHERE path = ? AND loc = ? AND source = 'vision' "
+                               "ORDER BY rowid", (path, loc)).fetchall()  # fmt: skip
+        return _join([t for (t,) in texts])
+
     def read_now(self, path: str, loc: str, timeout_s: float = 45.0) -> str | None:
         """The vision text of one unit, reading it now if it is still queued. None if it cannot be had."""
         db = doc_index.connect()

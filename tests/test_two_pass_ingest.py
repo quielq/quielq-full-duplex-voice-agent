@@ -263,3 +263,12 @@ def test_a_failed_read_is_counted_and_named(data, monkeypatch):
     vp = vision.VisionPass(Broken(), concurrency=2)
     vp.run_until_empty()
     assert vp.read_ok == 0 and vp.failures == 9 and vp.last_error == "TimeoutError: slow"  # 3 units, 3 tries each
+
+
+def test_a_page_read_earlier_is_served_with_vision_off(data, monkeypatch):
+    with_fake_vision(monkeypatch, {"signed_lease_memo_scan.pdf, page 1": "Lease memo, page one."})
+    docs.local_search("lease")
+    docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=1)
+    monkeypatch.setattr(docs, "_vision", None)  # the stage is off now
+    page = docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=1)
+    assert page["text"] == "Lease memo, page one." and page["read_from"] == "page image"

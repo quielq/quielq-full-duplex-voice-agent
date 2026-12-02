@@ -274,7 +274,9 @@ def _unit_text(target: Path, unit: Unit) -> tuple[str, str | None]:
     if not unit.visual:
         return unit.text, None
     vp = _vision_pass()
-    seen = vp.read_now(str(target), unit.loc) if vp is not None else None
+    seen = vision.VisionPass.indexed(str(target), unit.loc)
+    if seen is None and vp is not None:
+        seen = vp.read_now(str(target), unit.loc)
     if seen:
         return (unit.text + "\n" + seen).strip(), "page image"
     note = NO_TEXT if vp is None or vp.refused else "This page is a picture, and the vision pass could not read it yet."
