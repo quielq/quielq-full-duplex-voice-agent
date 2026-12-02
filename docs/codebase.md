@@ -1,6 +1,6 @@
 # ME3 codebase guide
 
-How the code is laid out, how one spoken turn moves through it, and the pieces of code that matter most. Current as of Nov 25, 2026 (main after PR 23: publishing, prompt v4, and the face cards, ADR-049 to ADR-051).
+How the code is laid out, how one spoken turn moves through it, and the pieces of code that matter most. Current as of Dec 3, 2026 (main after PR 29: the ME4 document ingest, tables, research agent, and evals, ADR-052 to ADR-055).
 
 For design reasons read `docs/architecture.md` and the ADRs in `docs/decisions/`. For tools and guardrails read `docs/tools.md`. For what can be switched on and off, read `docs/switches.md`. To run it, read `docs/quickstart-mac.md`.
 
@@ -121,7 +121,10 @@ servers/            MCP servers, one process each
   voice_speak/      server.py (Cartesia), stub_server.py
   command_policy.py what bash may run at once, what must ask (ADR-034)
   sandbox.py        sandbox-exec on the Mac, bwrap on the Pi
-  documents.py      document parsing for the docs server
+  documents.py      parses each document into units with their page, slide, or sheet (ADR-052)
+  doc_index.py      the fast pass: unzip, parse in 3 processes, one writer into the SQLite FTS5 index
+  doc_tables.py     every table as read-only SQL for list_tables and query_table (ADR-053)
+  vision.py         the second pass: scanned pages and picture slides read by Haiku vision (ADR-052)
   tasks/<name>/     clock, notes, docs, workspace, knowledge, music, comms,
                     lights, thermostat, delegate
 bench/              tools to check, measure, and debug; all free unless noted
@@ -332,6 +335,16 @@ def scope() -> list[Path] | None:
             raise ScopeError(f"{item} is outside the documents folder")
 ```
 
+### Documents and the ME4 agent (`servers/doc_index.py`, `servers/doc_tables.py`, `servers/vision.py`)
+
+How a zip of documents becomes something the agent can answer from (ADR-052 to ADR-055):
+
+- **Fast pass.** `doc_index` unpacks the zip, then three parse processes read the files, cheapest first, while one writer puts the chunks into `data/docs_index.db` (SQLite FTS5, BM25). At most two parsed files per process wait for the writer, so memory stays flat. Search works from the first file written.
+- **Tables.** Every CSV, sheet, and Word or slide table also goes into `data/doc_tables.db`. `query_table` runs one read-only SELECT there, under an authorizer that allows only the agent's own tables, with a time, row, and character limit. A CSV over 1 MB streams in row by row, and only 2,000 of its rows are searchable.
+- **Vision.** Scanned pages and picture-only slides wait in the index's `vision` table. `vision.py` reads them with Haiku under the `anthropic_vision` cap, and a page the agent asks for goes first. Reads are cached by file hash, so a rebuild does not pay twice.
+- **The `me4` agent** is a research agent (`harness/agents.py`, `RESEARCH_TOOLS`): the scoped docs server plus the knowledge server for web search, fetch, and weather, never the workspace. The typed box on the face (`POST /api/say`) starts the same turn as speech.
+- **Measuring it.** `bench/me4_eval.py` asks the gold questions and scores answer, citation, and time, and `bench/retrieval_bench.py` scores search alone. The method is in `docs/evals.md`.
+
 ### The voice servers (`servers/voice_speak/server.py`, `servers/voice_relay.py`)
 
 A voice server is a FastMCP app around a shared `Relay`. Its upstream address is fixed, and only a query string comes from the harness, so a caller cannot point the key anywhere else:
@@ -470,7 +483,7 @@ def emit(self, event: str, **fields) -> dict:
 | `configs/mac.yaml`, `configs/pi.yaml` | The profile: audio devices by name, VAD, turn mode, barge-in mode, waiting phrase, addressing, network probes, face. Nothing else may differ between the two |
 | `configs/providers.yaml` | Which implementation each stage uses (`stt`, `llm`, `tts`, `music`), tool backends (`search`, `weather`, `fetch`, `comms`, `delegate`), daily caps, prices, the OpenRouter model list |
 | `configs/tool_policy.yaml` | Per-tool permission, undo window, timeout, read-back, guard, containment, fixed phrases |
-| `configs/agents.yaml` | The generalist and five document agents, their folders, model, and colour |
+| `configs/agents.yaml` | The generalist, five document agents, and the `me4` research agent (ADR-055), their folders, model, and colour |
 | `.env` | Keys only. Never committed |
 
 Per-run overrides, without editing files:
@@ -502,6 +515,10 @@ All free unless marked.
 | `bench.eot_sweep` | End-of-turn settings sweep on fakes |
 | `bench.make_phrases` | Remakes the stored clips (paid, small) |
 | `bench.spotify_login` | One-time Spotify login |
+| `servers.doc_index` | Unpacks a document zip and runs the fast pass (ADR-052) |
+| `bench.me4_corpus` | Builds the fictional ME4 practice corpus and its gold questions in `data/me4_eval` |
+| `bench.me4_eval` | Asks and scores the ME4 questions, with clustered error bars and `--compare` for two runs (paid with `ME3_LIVE=1`, see `docs/evals.md`) |
+| `bench.retrieval_bench` | Right file and place at 1, 5, 10, 40 for the gold questions; `--rerank voyage` is the paid trial (ADR-054) |
 
 ## Tests
 
