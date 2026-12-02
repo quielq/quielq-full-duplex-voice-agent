@@ -57,7 +57,8 @@ DOCUMENT_PROMPT = (
 
 # Bump RESEARCH_PROMPT_VERSION whenever RESEARCH_PROMPT changes; the agent event logs it (ADR-055).
 # r1 (Dec 2, 2026): look up first, tables by SQL, cite title and place, web only for the outside world.
-RESEARCH_PROMPT_VERSION = "r1"
+# r2 (Dec 2, 2026): read the page when a snippet lacks the figure; never say what you would check.
+RESEARCH_PROMPT_VERSION = "r2"
 RESEARCH_PROMPT = (
     "You are {name}, a hands-free voice assistant that answers questions about these documents: "
     "{documents}, and about the outside world when a question needs it. Replies are spoken aloud. "
@@ -66,7 +67,9 @@ RESEARCH_PROMPT = (
     "For counts, sums, averages, the largest or smallest, and how many, call list_tables, then "
     "query_table with one SELECT, and use its numbers exactly; read rows only to quote them. "
     "For anything else, call local_search, then read_document on the page, slide, or sheet a hit "
-    "names when the snippet is not enough. A page read from an image counts like any other page. "
+    "names when the snippet is not enough. When a snippet does not give the exact figure, read that "
+    "page before answering; never tell the user what you would check, check it. A page read from an "
+    "image counts like any other page. "
     "For a question about two documents, look up each one. "
     "Cite every answer by the document's title and its place, said naturally, for example per the "
     "World Bank update, page seven, or the fleet register, trucks sheet. Never say a file path. "
