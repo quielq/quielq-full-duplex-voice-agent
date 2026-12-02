@@ -70,7 +70,7 @@ The prompt says to use only image links `search` returned, with alt text, and ne
 
 ## Consequences
 
-- The tool list grows by eight schemas, so every request carries more input tokens. First audio has not been measured with them yet.
+- Every request carries more input. Measured Dec 3 by length (about four characters a token): the research agent's tool schemas grow from about 4,500 characters (1,100 tokens) to 8,300 (2,100 tokens), and the prompt from 1,744 to 3,245 characters (about 375 tokens more). Anthropic prompt caching is on (ADR-045), so after the first turn of a session these are read from the cache. First audio has not been measured live with them yet.
 - r3 has not run live. The eval adds cases for each kind of source (`bench/me4_cases`), and a live comparison against r2 waits for Quiel's approval of the spend.
 - A page with web images loads them from other sites when opened, and a published page shows them to anyone. The images belong to those sites: the page is for the demo, not for redistribution.
 
