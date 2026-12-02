@@ -9,6 +9,7 @@ after a few seconds, and the result is cut at a row and character limit.
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 import sqlite3
@@ -96,15 +97,40 @@ def write_file(path: Path, tables: list[Table]) -> list[str]:
                     cols.append(c)
                 types = column_types(t.rows, len(cols))
                 db.execute(f'CREATE TABLE "{name}" ({", ".join(f"{c} {ty}" for c, ty in zip(cols, types))})')
-                rows = ([number(v) if ty != "TEXT" and v.strip() else (v if v.strip() else None)
-                         for v, ty in zip(r, types)] for r in t.rows)  # fmt: skip
+                counted = [0]
+                rows = (_cells(r, types, counted) for r in (_stream(t.source, len(cols)) if t.source else t.rows))
                 db.executemany(f'INSERT INTO "{name}" VALUES ({", ".join("?" * len(cols))})', rows)
                 db.execute("INSERT INTO catalog VALUES (?, ?, ?, ?, ?, ?)",
-                           (name, str(path), t.loc, json.dumps(cols), json.dumps(t.header), len(t.rows)))  # fmt: skip
+                           (name, str(path), t.loc, json.dumps(cols), json.dumps(t.header), counted[0]))  # fmt: skip
                 names.append(name)
     finally:
         db.close()
     return names
+
+
+def _cells(row: list[str], types: list[str], counted: list[int]) -> list:
+    counted[0] += 1
+    out = []
+    for v, ty in zip(row, types):
+        if not v.strip():
+            out.append(None)
+        elif ty == "TEXT":
+            out.append(v)
+        else:  # a typed column keeps a stray word as text rather than losing it
+            n = number(v)
+            out.append(v if n is None else n)
+    return out
+
+
+def _stream(source: str, width: int):
+    """Every data row of a large CSV, one at a time, so memory stays flat (ADR-053)."""
+    with open(source, newline="", errors="replace") as fh:
+        reader = csv.reader(fh)
+        next(reader, None)
+        for r in reader:
+            cells = [c.strip() for c in r]
+            if any(cells):
+                yield (cells + [""] * width)[:width]
 
 
 def forget_file(path: str) -> None:

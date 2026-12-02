@@ -62,6 +62,7 @@ Set in `tool_stages` in `configs/providers.yaml`, or per run with `ME3_TOOL_STAG
 | Spotify in the page | `ui.spotify_player` | off | `--spotify-player` | Needs Premium (ADR-031) |
 | Agent | `configs/agents.yaml`, `data/agents` | generalist (VIA: Generalist) | `--agent`, the picker | Document agents see six read tools only (ADR-039, ADR-053). `me4` is a research agent: those six plus web search, fetch, and weather (ADR-055) |
 | Typed fallback | the Chat tab's box, `POST /api/say` | on with the face | none | A typed line is a turn like a heard one, through the same tool policy; refused while a reply is being made (ADR-055). Fakes and the demo only |
+| Large CSV threshold | `ME3_LARGE_CSV_MB` | 1 | environment | A CSV over this many MB is streamed into SQL, and only 2,000 rows of it are searchable (ADR-053). 73 s for a 1 GB corpus on the Mac, against 194 s with every row searchable |
 
 ## Never switchable
 

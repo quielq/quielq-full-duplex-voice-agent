@@ -50,7 +50,9 @@ RUNS = EVAL_DIR / "runs"
 
 NOT_FOUND = re.compile(
     r"\b(not|no|isn't|aren't|doesn't|don't|couldn't|cannot|can't)\b[^.]{0,60}"
-    r"\b(document|documents|files|mention|cover|covered|find|found|information|say|listed)\b",
+    r"\b(document|documents|files|mention|cover|covered|find|found|information|say|listed)\b"
+    # "The documents don't give a dental cap": the documents first, then the negation (Dec 2)
+    r"|\b(documents|files)\b[^.]{0,20}\b(don't|do not|doesn't|does not)\s+(have|give|name|mention|list|say|cover|show|include)\b",
     re.IGNORECASE,
 )
 # The document agent's own way of saying it has no answer. A reply that says it never counts as
@@ -73,10 +75,20 @@ def words_to_numbers(text: str) -> list[float]:
     out: list[float] = []
     # Punctuation ends a number, so "That is seven. Seven trucks" is 7 twice, not 14.
     words = re.findall(r"[a-z]+|[.,;:!?]", text.lower().replace("-", " "))
+    # "twelve million, nine hundred seventy-five thousand": a comma after a scale word is part of
+    # the number, as speech writes it (Dec 2). "one and a half" is a whole plus 0.5.
+    words = [w for i, w in enumerate(words)
+             if not (w == "," and i and words[i - 1] in UNITS and i + 1 < len(words)
+                     and (words[i + 1] in SMALL or words[i + 1] in TENS))]  # fmt: skip
     total = current = 0.0
     seen = False
     frac: str | None = None
-    for w in [*words, "."]:
+    words = [*words, "."]
+    for i, w in enumerate(words):
+        if w == "and" and seen and words[i + 1 : i + 3] == ["a", "half"]:
+            current += 0.5
+            words[i + 1] = words[i + 2] = "and"  # consumed; "and" is skipped while in a number
+            continue
         if frac is not None and w in SMALL and SMALL[w] < 10:
             frac += str(SMALL[w])
             continue
@@ -212,6 +224,24 @@ def pct(xs: list[float], p: float) -> float | None:
     return xs[min(len(xs) - 1, int(p * len(xs)))] if xs else None
 
 
+def clustered_se(values: list[float], clusters: list[str]) -> float:
+    """Standard error of the mean with questions grouped by cluster (their kind), as in Miller,
+    "Adding Error Bars to Evals" (arXiv 2411.00640): questions made from one template are not
+    independent, so the naive SE is too small. With one question per cluster it is the plain SE."""
+    n = len(values)
+    if n < 2:
+        return 0.0
+    mean = sum(values) / n
+    sums: dict[str, float] = defaultdict(float)
+    for v, c in zip(values, clusters):
+        sums[c] += v - mean
+    return (sum(s * s for s in sums.values()) * n / (n - 1)) ** 0.5 / n
+
+
+def plain_se(values: list[float]) -> float:
+    return clustered_se(values, [str(i) for i in range(len(values))])
+
+
 def summary(rows: list[dict]) -> dict:
     def block(rs: list[dict]) -> dict:
         n = len(rs)
@@ -229,12 +259,40 @@ def summary(rows: list[dict]) -> dict:
     kinds = defaultdict(list)
     for r in rows:
         kinds[r["kind"]].append(r)
+    answers = [float(r["answer"]) for r in rows]
     return {
         "all": block(rows),
+        # 95 percent interval is about the score plus or minus 1.96 SE. Clustered by kind.
+        "answer_se": round(plain_se(answers), 3),
+        "answer_se_clustered": round(clustered_se(answers, [r["kind"] for r in rows]), 3),
+        "cited_se_clustered": round(clustered_se([float(r["cited"]) for r in rows], [r["kind"] for r in rows]), 3),
         "usd": round(sum(r["usd"] for r in rows), 4),
         "errors": sum(bool(r["error"]) for r in rows),
         "by_kind": {k: block(v) for k, v in sorted(kinds.items())},
     }
+
+
+def compare(a: list[dict], b: list[dict]) -> dict:
+    """Paired difference of two runs on the same questions (b minus a), with a clustered SE. Pairing
+    removes the spread that comes from which questions are hard, so a small set can still separate
+    two models when one is clearly better (Miller, section on paired differences)."""
+    by_id = {r["id"]: r for r in a}
+    pairs = [(by_id[r["id"]], r) for r in b if r["id"] in by_id]
+    out: dict = {"n": len(pairs)}
+    for metric in ("answer", "cited"):
+        d = [float(y[metric]) - float(x[metric]) for x, y in pairs]
+        mean = sum(d) / len(d) if d else 0.0
+        se = clustered_se(d, [x["kind"] for x, _ in pairs])
+        out[metric] = {"a": round(sum(float(x[metric]) for x, _ in pairs) / len(pairs), 3),
+                       "b": round(sum(float(y[metric]) for _, y in pairs) / len(pairs), 3),
+                       "diff": round(mean, 3), "se": round(se, 3),
+                       "ci95": [round(mean - 1.96 * se, 3), round(mean + 1.96 * se, 3)],
+                       "b_better": sum(1 for v in d if v > 0), "a_better": sum(1 for v in d if v < 0)}  # fmt: skip
+    for key in ("reply_ms", "first_audio_ms"):
+        d = [y[key] - x[key] for x, y in pairs if x[key] is not None and y[key] is not None]
+        out[f"{key}_diff_p50"] = pct(d, 0.5)
+    out["usd"] = {"a": round(sum(x["usd"] for x, _ in pairs), 4), "b": round(sum(y["usd"] for _, y in pairs), 4)}
+    return out
 
 
 # Running
@@ -332,6 +390,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="me4: the checking-day research agent (ADR-055); documents: the earlier document agent")  # fmt: skip
     ap.add_argument("--web", action="store_true", help="with --agent documents: every question gets web search")
     ap.add_argument("--score", type=Path, help="score an earlier run's answers file instead of asking")
+    ap.add_argument("--compare", type=Path, nargs=2, metavar=("A", "B"),
+                    help="paired difference of two answers files on the same questions (B minus A)")  # fmt: skip
     args = ap.parse_args(argv)
 
     questions = load_questions(args.questions or [GENERATED, PUBLIC])
@@ -340,6 +400,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit:
         questions = questions[: args.limit]
 
+    if args.compare:
+        runs = []
+        for path in args.compare:
+            recs = {r["id"]: r for r in map(json.loads, path.read_text().splitlines())}
+            runs.append([score(q, recs[q["id"]]) for q in questions if q["id"] in recs])
+        print(json.dumps(compare(*runs), indent=1))
+        return 0
     if args.score:
         recs = {r["id"]: r for r in map(json.loads, args.score.read_text().splitlines())}
         rows = [score(q, recs[q["id"]]) for q in questions if q["id"] in recs]

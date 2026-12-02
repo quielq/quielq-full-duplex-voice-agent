@@ -71,6 +71,11 @@ CLAUDE.md says a document agent "sees only the four read tools". That becomes si
 - `servers/doc_tables.py` holds the loader, the catalog, and `query`. `servers/documents.py` returns each unit's tables, and the fast pass writes them in the same step as the chunks.
 - The authorizer allows a name from `WITH` only when no stored table has that name, so a CTE cannot borrow the name of another agent's table to read it. A CTE that shadows such a name reads only its own rows. Recursive CTEs are allowed and stopped by the time limit.
 - A refused table says "that table is not in this agent's tables; call list_tables", so the model can recover.
+- **Large CSVs (Dec 2).**
+  - **Streaming.** A CSV over 1 MB (`ME3_LARGE_CSV_MB` changes it) is streamed into its SQL table row by row, so memory stays flat. Its column types come from the first 2,000 rows, and a typed column keeps a stray word as text, not as a lost row.
+  - **Search.** Only those 2,000 rows are searchable, plus a line saying how many rows the table has and that `query_table` answers counts, sums, and lookups over all of them.
+  - **Measured on the 1 GB test corpus:** 73 s and a 372 MB index, against 194 s and 3.15 GB with every row searchable. The 2.7 million row table loads complete.
+  - **Why 1 MB:** it moves the practice corpus's own 1.2 MB shipments table to the sample path too, so its lookup question now has to go through SQL. The Dec 2 rerun checks that.
 - Live, Dec 2, with the `me4` agent: CSV sums 10 of 10 (3 of 10 before), xlsx 4 of 4, compute 2 of 2, each citing its file and sheet.
 - On the practice corpus, the March delayed count for Iloilo returned 52 and the Q3 revenue sum 180,964,000, both right.
 

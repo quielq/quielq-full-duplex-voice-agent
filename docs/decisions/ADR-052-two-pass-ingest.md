@@ -114,6 +114,11 @@ Tables as read-only SQL (ADR-053), reranking (ADR-054), and the ME4 agent's prom
 - Two faults showed up in that run and were fixed:
   - pdfium is not thread safe. Four threads rendering at once failed 898 pages. Every pdfium call now takes one process-wide lock.
   - One run stalled for ten minutes on API calls that never answered, under the SDK's default timeout. Calls now time out after 60 s and retry twice.
+- **The 1 GB test, Dec 2 (Mac, 3 parse processes, vision off).** The corpus generator made 6,192 files and 1.0 GB: 600 old shipment logs of 20,000 rows each, 5,500 meeting notes, a 170 MB shipments table of 2.7 million rows, the fleet workbook, and the four public reports. Two faults showed up, both fixed:
+  - **Memory.** The fast pass submitted every file at once and kept each parsed file until the end. The parsers outran the one writer, so the writer grew to about 9 GB and swapped. Now at most two parsed files per parse process wait for the writer, and each is dropped once written.
+  - **A quadratic delete.** Before writing a file, the writer deleted that file's old chunks by path. The FTS table cannot index its path column, so each delete scanned the whole index (12 s a file at 3 GB). It now deletes only when the file was indexed before.
+  - Before the fixes the run took 49 minutes. After them it took 194 s with a 219 MB peak, and 73 s with a 150 MB peak once CSVs over 1 MB keep only a sample searchable (ADR-053). The index is 372 MB, and the tables 1.0 GB.
+  - The Pi has not run it yet. The writer is the limit (CPU time about equal to wall time), so expect two to three times the Mac's 73 s.
 - For a 1 GB zip full of scans, cost and time scale with pages: about $0.80 and 45 minutes per 1,000 pages. Reading on demand keeps an answer to seconds in the meantime.
 
 ## Verification plan

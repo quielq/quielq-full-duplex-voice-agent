@@ -97,6 +97,31 @@ A new `docs/me4-checking-day.md` lists the steps on the Pi:
   - Title and place cited: 61 of 73 (83.6 percent), up from 36. The scorer now reads a spoken page ("page seven"), as the prompt asks.
   - Reply time p50 2.35 s, p90 4.0 s; first audio p50 1.8 s.
   - The four misses: two web questions on the fake search (Tavily is not approved), one multi-document question where the model narrated between tool calls against the prompt, and one ADB question whose number search did not reach.
+- **Second live round, Dec 2 (after all 910 pages were read, prompt r2, the narration filter, real Tavily search, CSVs over 1 MB on the SQL path).** Haiku 5.5 run `20261202-181502-anthropic` ($0.036) and Sonnet 5.5 through OpenRouter run `20261202-181942-openrouter` ($1.86), the same 73 questions, scored by the grader as fixed below:
+
+| Run | Right answers | Title and place cited | First audio p50 | Reply p50 / p90 | Cost |
+|---|---|---|---|---|---|
+| Haiku, r1, fake search (first round) | 69 / 73 | 61 / 73 | 1.81 s | 2.35 / 4.03 s | $0.032 |
+| Haiku, r2, Tavily | 72 / 73 | 54 / 73 | 2.80 s | 2.64 / 4.63 s | $0.036 |
+| Sonnet 5.5, r2, Tavily | 73 / 73 | 58 / 73 | 3.87 s | 3.75 / 8.15 s | $1.86 |
+
+  - **Haiku r2 against r1, paired:**
+    - answers +4.1 points (3 better, none worse; 95% interval -0.5 to +8.8);
+    - citations -9.6 points (8 worse, 1 better; interval -15 to -4);
+    - first audio +459 ms at the paired median.
+  - **What caused each change.** The web questions now pass on real search. Prompt r2 fixed the ADB page miss. The narration filter (`PreambleFilter(hold_all=True)` for research agents) holds every response until it ends, which is where the 459 ms comes from. Most of the lost citations are grader strictness (see `docs/evals.md`, section 5), but the paired test counts them, and each question ran once, so a rerun is needed before calling it.
+  - **Sonnet against Haiku r2, paired:**
+    - answers +1.4 points (interval -1.4 to +4.1);
+    - citations +5.5 points (interval -5 to +16);
+    - 1.1 s slower to first audio, 52 times the cost.
+    - Neither difference is significant. Sonnet cost $1.86, not the $0.65 estimated, because the OpenRouter route had no prompt caching. **Haiku stays the live model.**
+  - **The narration filter is off** (Quiel, Dec 2). It fixed one question of 73 and cost 459 ms at first audio on every answer; the waiting clip already covers the silence between tool calls. `hold_all` stays in `harness/preamble.py` with its test, unused. Prompt r2 stays.
+  - Haiku's one miss (`multi_doc_46`) gave the nine planned electric trucks, not the 23 Cebu has now. Sonnet read both documents and got it.
+- **Grader fixes found by the Sonnet run.** All three are format rules, applied to every run, and each changed verdict was read by hand:
+  - "The documents don't give...", with the negation after the word documents;
+  - "one and a half";
+  - a comma inside a spoken number.
+  - They changed six Sonnet verdicts, all to right, and no Haiku verdicts.
 - Checked on the face demo (`python -m harness.ui --demo`): a Send while the demo was speaking was refused with its reason shown, and a Send when ready put the typed line and the reply in the chat.
 
 ## Alternatives

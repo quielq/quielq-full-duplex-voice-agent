@@ -359,3 +359,22 @@ def test_a_long_query_is_stopped_and_rows_are_capped(data, monkeypatch):
 def test_numbers_read_like_people_write_them():
     assert doc_tables.number("1,234,500") == 1234500 and doc_tables.number("PHP 1,900") == 1900
     assert doc_tables.number("12.5%") == 12.5 and doc_tables.number("2026-03-01") is None
+
+
+def test_a_large_csv_streams_into_sql_and_only_a_sample_is_searched(tmp_path, monkeypatch):
+    from servers import documents
+
+    monkeypatch.setenv("ME3_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(documents, "LARGE_CSV_BYTES", 1_000)
+    monkeypatch.setattr(documents, "CSV_SAMPLE_ROWS", 50)
+    big = tmp_path / "trips.csv"
+    big.write_text("hub,trucks\n" + "".join(f"{'Cebu' if i % 2 else 'Iloilo'},{i}\n" for i in range(5000)) + "Davao,n/a\n")
+    units = documents.extract_units(big)
+    table = units[0].tables[0]
+    assert table.source == str(big) and table.row_count == 5001 and len(table.rows) == 50
+    assert "5,001 rows" in units[1].text and "query_table" in units[1].text
+    chunks = list(doc_index.unit_chunks(big, units))
+    assert not any("trucks: 4999" in c for _, _, c in chunks) and any("query_table" in c for _, _, c in chunks)
+    doc_tables.write_file(big, units[0].tables)
+    out = doc_tables.query("SELECT count(*), sum(trucks) FROM trips", lambda p: True)
+    assert out["rows"] == [[5001, sum(range(5000))]]  # the stray "n/a" stays as text, not a lost row
