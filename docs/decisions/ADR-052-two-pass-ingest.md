@@ -102,7 +102,7 @@ Tables as read-only SQL (ADR-053), reranking (ADR-054), and the ME4 agent's prom
 ## As built (Dec 2, 2026)
 
 - `servers/documents.py` returns units with locations. `servers/doc_index.py` holds the index, the fast pass, the lock that keeps one fast pass running at a time, and the zip intake (`python -m servers.doc_index --zip`). `servers/vision.py` holds the readers (fake, Haiku 5.5) and the queue.
-- The `vision` stage defaults to `off`. Live calls use thinking off and effort low, because copying text needs no reasoning. The `anthropic_vision` cap is set at $1.00 a day. Quiel confirms it before the first live pass.
+- The `vision` stage defaults to `off`. Live calls use thinking off and effort low, because copying text needs no reasoning. The `anthropic_vision` cap is $1.00 a day, confirmed by Quiel on Dec 2, 2026.
 - While the zip ingest runs, a docs server skips its own indexing and searches what is already in. It does not wait.
 - The face shows "Reading documents: 12 of 40 files", then "Reading 37 scanned pages", from `data/ingest_progress.json`.
 - Mac timing: the practice corpus plus the four public reports (12 files, 71 MB) take 1.3 s with one parse process and 1.0 s with three. 910 units wait for vision: 907 scan pages, the 2-page memo, and the chart slide.
