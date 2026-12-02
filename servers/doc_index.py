@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import csv
 import fcntl
+import hashlib
 import io
 import json
 import multiprocessing
@@ -33,7 +34,7 @@ from pathlib import Path
 from servers.common import data_dir, documents_dir
 from servers.documents import DOCUMENT_TYPES, IMAGE_TYPES, Unit, extract_units
 
-SCHEMA_VERSION = "2"  # 2: locations, sources, the vision queue (ADR-052)
+SCHEMA_VERSION = "3"  # 2: locations, sources, the vision queue (ADR-052); 3: the file hash on vision rows
 CHUNK_CHARS = 1600
 OVERLAP_CHARS = 200
 HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
@@ -61,7 +62,7 @@ def connect() -> sqlite3.Connection:
     db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5(path UNINDEXED, title UNINDEXED, "
                "section UNINDEXED, loc UNINDEXED, source UNINDEXED, text, tokenize = 'porter unicode61')")  # fmt: skip
     db.execute("CREATE TABLE IF NOT EXISTS vision (path TEXT, loc TEXT, status TEXT, priority INTEGER DEFAULT 0, "
-               "attempts INTEGER DEFAULT 0, PRIMARY KEY (path, loc))")  # fmt: skip
+               "attempts INTEGER DEFAULT 0, sha TEXT, PRIMARY KEY (path, loc))")  # fmt: skip
     db.commit()
     return db
 
@@ -168,8 +169,16 @@ def write_file(db: sqlite3.Connection, path: Path, units: list[Unit] | None) -> 
     title = doc_title(path, next((u.text for u in units if u.text.strip()), ""))
     db.executemany("INSERT INTO chunks VALUES (?, ?, ?, ?, 'file', ?)",
                    ((key, title, section, loc, c) for loc, section, c in unit_chunks(path, units)))  # fmt: skip
-    db.executemany("INSERT INTO vision (path, loc, status) VALUES (?, ?, 'pending')",
-                   ((key, u.loc) for u in units if u.visual))  # fmt: skip
+    if visual := [u for u in units if u.visual]:
+        sha = file_sha(path)
+        seen = cached_reads(sha)
+        for u in visual:
+            done = u.loc in seen
+            db.execute("INSERT INTO vision (path, loc, status, sha) VALUES (?, ?, ?, ?)",
+                       (key, u.loc, "done" if done else "pending", sha))  # fmt: skip
+            if done:
+                db.executemany("INSERT INTO chunks VALUES (?, ?, ?, ?, 'vision', ?)",
+                               ((key, title, section, u.loc, c) for section, c in text_chunks(seen[u.loc])))  # fmt: skip
     db.execute("INSERT INTO files VALUES (?, ?, ?, 'indexed')", (key, stat.st_mtime, stat.st_size))
 
 
@@ -179,6 +188,40 @@ def parse(path: str) -> tuple[str, list[Unit] | None]:
         return path, extract_units(Path(path))
     except Exception:  # noqa: BLE001
         return path, None
+
+
+# What the vision pass read, kept apart from the index so a rebuild never pays for a page twice
+
+
+def cache_connect() -> sqlite3.Connection:
+    db = sqlite3.connect(data_dir() / "vision_cache.db", timeout=30)
+    db.execute("CREATE TABLE IF NOT EXISTS cache (sha TEXT, loc TEXT, text TEXT, PRIMARY KEY (sha, loc))")
+    return db
+
+
+def file_sha(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
+
+
+def cached_reads(sha: str) -> dict[str, str]:
+    db = cache_connect()
+    try:
+        return dict(db.execute("SELECT loc, text FROM cache WHERE sha = ?", (sha,)).fetchall())
+    finally:
+        db.close()
+
+
+def remember_read(sha: str, loc: str, text: str) -> None:
+    db = cache_connect()
+    try:
+        with db:
+            db.execute("INSERT OR REPLACE INTO cache VALUES (?, ?, ?)", (sha, loc, text))
+    finally:
+        db.close()
 
 
 # The fast pass

@@ -289,3 +289,16 @@ def test_search_document_sees_what_vision_read(data, monkeypatch):
     docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=2)
     m = docs.search_document("me4/archive/signed_lease_memo_scan.pdf", mode="pattern", pattern="810,000")
     assert m["matches"][0]["loc"] == "page 2"
+
+
+def test_a_rebuild_reuses_what_vision_read(data, monkeypatch):
+    fake = with_fake_vision(monkeypatch, {"signed_lease_memo_scan.pdf, page 2": "Rent PHP 810,000."})
+    docs.local_search("lease")
+    docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=2)
+    doc_index.fast_pass([data / "documents" / "me4"], rebuild=True, procs=1)
+    with doc_index.opened() as db:
+        state = db.execute("SELECT status FROM vision WHERE path LIKE '%memo_scan.pdf' AND loc = 'page 2'").fetchone()
+    assert state == ("done",)
+    assert docs.local_search("Rent 810,000")["results"][0]["loc"] == "page 2"
+    assert len(fake.calls) == 1  # not read again
+

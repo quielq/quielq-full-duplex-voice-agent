@@ -199,6 +199,9 @@ class VisionPass:
             db.executemany("INSERT INTO chunks VALUES (?, ?, ?, ?, 'vision', ?)",
                            ((path, title, section, loc, c) for section, c in doc_index.text_chunks(text)))  # fmt: skip
             db.execute("UPDATE vision SET status = 'done' WHERE path = ? AND loc = ?", (path, loc))
+            sha = db.execute("SELECT sha FROM vision WHERE path = ? AND loc = ?", (path, loc)).fetchone()
+        if sha and sha[0]:
+            doc_index.remember_read(sha[0], loc, text)
         self.read_ok += 1
 
     @staticmethod
