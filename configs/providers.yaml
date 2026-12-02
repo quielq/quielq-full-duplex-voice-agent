@@ -21,6 +21,7 @@ tool_stages:
   comms: mock           # mock | bridge. A real send, so it stays per run, ADR-024
   delegate: fake        # fake | anthropic. Background tasks on Haiku 5.5 under the anthropic cap, ADR-035
   pages: mock           # mock | github. publish_site to the repo in ME3_PAGES_REPO, per run, ADR-049
+  vision: off           # off | fake | anthropic. Reads scanned pages and chart slides with Haiku 5.5, ADR-052
 
 providers:
   deepgram:
@@ -49,6 +50,11 @@ providers:
     model: claude-haiku-5-5
     max_tokens: 8192   # Pipecat's 4096 can cut off a whole file inside a write_file call (ADR-028)
     prompt_caching: true    # cache the system prompt and tool schemas, 5 min TTL (ADR-045)
+  anthropic_vision:       # the ingest vision pass, its own cap so it cannot eat the voice budget (ADR-052)
+    env_key: ANTHROPIC_API_KEY
+    daily_cap_usd: 1.00     # set Dec 2, 2026 with ADR-052, confirm before the first live pass; about 3,000 pages at the estimate
+    model: claude-haiku-5-5
+    max_tokens: 2048        # one page of text
   openrouter:
     env_key: OPENROUTER_API_KEY
     daily_cap_usd: 5.00   # approved Nov 1, 2026
