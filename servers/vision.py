@@ -209,6 +209,18 @@ class VisionPass:
     # One page now, for the agent
 
     @staticmethod
+    def indexed_all(path: str) -> dict[str, str]:
+        """Every unit of one document that an earlier pass read, by location."""
+        with doc_index.opened() as db:
+            rows = db.execute("SELECT c.loc, c.text FROM chunks c JOIN vision v ON v.path = c.path AND v.loc = c.loc "
+                              "WHERE c.path = ? AND c.source = 'vision' AND v.status = 'done' ORDER BY c.rowid",
+                              (path,)).fetchall()  # fmt: skip
+        by_loc: dict[str, list[str]] = {}
+        for loc, text in rows:
+            by_loc.setdefault(loc, []).append(text)
+        return {loc: _join(texts) for loc, texts in by_loc.items()}
+
+    @staticmethod
     def indexed(path: str, loc: str) -> str | None:
         """What an earlier pass already read on this unit, whatever the stage is now."""
         with doc_index.opened() as db:

@@ -359,8 +359,10 @@ def _lines(target: Path) -> Iterator[tuple[str, str]]:
     if target.suffix.lower() == ".csv":
         yield from (("", row) for row in csv_rows("\n".join(u.text for u in units)))
         return
+    seen = vision.VisionPass.indexed_all(str(target)) if any(u.visual for u in units) else {}
     for u in units:
-        yield from ((u.loc, line) for line in u.text.splitlines())
+        text = (u.text + "\n" + seen[u.loc]) if u.visual and u.loc in seen else u.text
+        yield from ((u.loc, line) for line in text.splitlines())
 
 
 @mcp.tool(

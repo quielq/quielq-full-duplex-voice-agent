@@ -281,3 +281,11 @@ def test_a_relative_data_dir_still_keys_files_by_absolute_path(data, monkeypatch
     doc_index.fast_pass([doc_index.documents_dir() / "me4"], procs=1)
     with doc_index.opened() as db:
         assert all(Path(p).is_absolute() for (p,) in db.execute("SELECT path FROM files"))
+
+
+def test_search_document_sees_what_vision_read(data, monkeypatch):
+    with_fake_vision(monkeypatch, {"signed_lease_memo_scan.pdf, page 2": "Rent PHP 810,000 a month."})
+    docs.local_search("lease")
+    docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=2)
+    m = docs.search_document("me4/archive/signed_lease_memo_scan.pdf", mode="pattern", pattern="810,000")
+    assert m["matches"][0]["loc"] == "page 2"
