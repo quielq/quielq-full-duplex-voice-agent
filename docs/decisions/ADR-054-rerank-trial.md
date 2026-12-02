@@ -66,6 +66,9 @@ Run one measured trial. Adopt a reranker only if it clears a bar set in advance.
 - **Model change.** Voyage's own pages (checked Dec 2) now list **rerank-3** and **rerank-3-lite** as current, at the same $0.05 and $0.02 per million tokens, with the first 200 million tokens free per account. rerank-2.5 has moved to the older models with no free tokens. The trial uses rerank-3 and rerank-3-lite. The ledger still counts their tokens at the listed price, so the cap holds even if the free tokens run out.
 - Endpoint: `POST https://api.voyageai.com/v1/rerank`, bearer key, up to 1,000 documents and 600,000 total tokens a call. Forty 1,600 character chunks are far inside that.
 - **Baseline today.** On the rebuilt index (schema 3, with 850 scan pages still waiting for vision after the rebuild), the bench gives place@1 25, place@5 43, place@10 51, and place@40 55 of 70, at 3.4 ms p50. That is below the table above because the scan answers have no text yet. The bar is measured against a fresh baseline once the vision pass has finished, not against these numbers.
+- **Baseline after vision (Dec 2, all 910 pages read):** place@1 32, place@5 51, place@10 56, place@40 59 of 70, the same as the table above. The bar stands as written.
+  - Ten of the misses are the `csv_agg` questions. No chunk holds a sum, so search never finds them, and since ADR-053 the agent answers them with `query_table` instead.
+  - Leaving those ten out, the right place is in the top 5 for 51 of 60. Most of the rest are public report pages ranked 6 to 11, which is the reranker's best case.
 
 ## Sources
 
