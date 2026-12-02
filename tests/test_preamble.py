@@ -22,9 +22,9 @@ def _reply(*tokens):
     return [LLMFullResponseStartFrame(), *[LLMTextFrame(t) for t in tokens]]
 
 
-async def _spoken(frames):
+async def _spoken(frames, **kw):
     events = []
-    proc = PreambleFilter(on_event=lambda name, **f: events.append((name, f)))
+    proc = PreambleFilter(on_event=lambda name, **f: events.append((name, f)), **kw)
     down, _ = await run_test(proc, frames_to_send=frames + [SleepFrame(0.02)], expected_down_frames=None)
     return "".join(f.text for f in down if isinstance(f, LLMTextFrame)), events
 
@@ -70,3 +70,14 @@ async def test_text_after_the_tool_result_is_spoken():
 async def test_interruption_clears_held_text():
     text, _ = await _spoken([*_reply("Let me"), InterruptionFrame(), *_reply("Sure."), LLMFullResponseEndFrame()])
     assert text == "Sure."
+
+
+async def test_hold_all_drops_any_narration_in_a_response_that_calls_a_tool():
+    narration = [*_reply("I need to find", " the pilot details first.", " The slide is key."), _call(),
+                 LLMTextFrame("So I'll read it."), LLMFullResponseEndFrame(),
+                 *_reply("Cebu has nine, per the Fleet Strategy deck, slide four."), LLMFullResponseEndFrame()]  # fmt: skip
+    text, events = await _spoken(narration, hold_all=True)
+    assert text == "Cebu has nine, per the Fleet Strategy deck, slide four."
+    assert events and events[0][0] == "preamble_dropped"
+    text, _ = await _spoken(narration)  # the default filter lets this narration through
+    assert "I need to find" in text
