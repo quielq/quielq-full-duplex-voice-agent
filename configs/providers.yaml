@@ -55,6 +55,12 @@ providers:
     daily_cap_usd: 1.00     # confirmed by Quiel Dec 2, 2026 (ADR-052); about 3,000 pages at the estimate
     model: claude-haiku-5-5
     max_tokens: 2048        # one page of text
+  voyage:                 # rerank trial only, bench/retrieval_bench.py (ADR-054); no key yet
+    env_key: VOYAGE_API_KEY
+    daily_cap_usd: 1.00     # from ADR-054, approved by Quiel Dec 2, 2026
+    price_per_m_tokens:     # docs.voyageai.com/docs/pricing, Dec 2, 2026; rerank-3 has 200M free tokens, counted as paid here
+      rerank-3: 0.05
+      rerank-3-lite: 0.02
   openrouter:
     env_key: OPENROUTER_API_KEY
     daily_cap_usd: 5.00   # approved Nov 1, 2026

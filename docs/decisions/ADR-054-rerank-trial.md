@@ -1,6 +1,6 @@
 # ADR-054: Measure a reranker before adding one
 
-Status: proposed, Dec 2, 2026. Waiting for Quiel's approval. The trial needs a Voyage AI account and key, which Quiel creates. Sources at the end.
+Status: accepted, Dec 2, 2026 (Quiel). The bench is built. The trial waits for a Voyage AI account and key, which Quiel creates. Sources at the end.
 
 ## Context
 
@@ -60,9 +60,17 @@ Run one measured trial. Adopt a reranker only if it clears a bar set in advance.
 - The retrieval bench stays either way, as a free check on search quality after any ingest or query change.
 - One more provider account, key, and cap, if adopted.
 
+## As built (Dec 2, 2026)
+
+- `bench/retrieval_bench.py` scores file and place at 1, 5, 10, and 40, with p50 and p90 time. `--misses` lists the questions with no right place in the top 5. `--rerank voyage` runs the trial and refuses without `ME3_LIVE=1`, a key, and a price in `providers.yaml`.
+- **Model change.** Voyage's own pages (checked Dec 2) now list **rerank-3** and **rerank-3-lite** as current, at the same $0.05 and $0.02 per million tokens, with the first 200 million tokens free per account. rerank-2.5 has moved to the older models with no free tokens. The trial uses rerank-3 and rerank-3-lite. The ledger still counts their tokens at the listed price, so the cap holds even if the free tokens run out.
+- Endpoint: `POST https://api.voyageai.com/v1/rerank`, bearer key, up to 1,000 documents and 600,000 total tokens a call. Forty 1,600 character chunks are far inside that.
+- **Baseline today.** On the rebuilt index (schema 3, with 850 scan pages still waiting for vision after the rebuild), the bench gives place@1 25, place@5 43, place@10 51, and place@40 55 of 70, at 3.4 ms p50. That is below the table above because the scan answers have no text yet. The bar is measured against a fresh baseline once the vision pass has finished, not against these numbers.
+
 ## Sources
 
-- Voyage AI rerank-2.5 pricing, $0.05 per million tokens, lite $0.02: https://modelpricewatch.com/models/voyage-rerank-2-5/ and https://www.developersdigest.tech/models/rerankers/voyage-ai (recheck on Voyage's own pricing page before the trial).
+- Voyage AI rerank API and pricing, checked Dec 2, 2026: https://docs.voyageai.com/reference/reranker-api and https://docs.voyageai.com/docs/pricing
+- Earlier rerank-2.5 pricing, $0.05 per million tokens, lite $0.02: https://modelpricewatch.com/models/voyage-rerank-2-5/ and https://www.developersdigest.tech/models/rerankers/voyage-ai (recheck on Voyage's own pricing page before the trial).
 - Cohere Rerank prices and what counts as a search: https://openrouter.ai/cohere/rerank-v3.5 and https://llmversus.com/blog/cohere-rerank-guide
 - Reranker latency comparison: https://ianas.fr/en/blog/2026/06/07/reranker-comparatif-cohere-bge-jina-voyage/
 - Retrieval figures: computed Dec 2, 2026 on `data/me4_eval` with `bench.me4_eval` gold questions.
