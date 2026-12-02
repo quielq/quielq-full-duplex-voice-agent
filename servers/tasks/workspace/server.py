@@ -33,7 +33,7 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from bench.cost_ledger import SpendRefused
-from servers.common import (OutsideRoots, ToolCallLog, data_dir, documents_dir, inside, ledger, price,
+from servers.common import (OutsideRoots, ToolCallLog, data_dir, doc_scope, documents_dir, inside, ledger, price,
                             serve as serve_mcp, tool_stage, workspace_dir)  # fmt: skip
 from servers.documents import extract_text
 from servers.sandbox import SAFE_PATH, NoSandbox, wrap
@@ -72,8 +72,13 @@ def _live() -> bool:
     return os.environ.get("ME3_WORKSPACE_LIVE") == "1"
 
 
+def _documents() -> list[Path]:
+    """The documents this server may read: all of them, or a scoped agent's own (ADR-056)."""
+    return doc_scope() or [documents_dir()]
+
+
 def _readable() -> list[Path]:
-    return [workspace_dir(), documents_dir()]
+    return [workspace_dir(), *_documents()]
 
 
 def _command_env() -> dict[str, str]:
@@ -89,7 +94,7 @@ def _sandboxed(command: str, network: str, cwd: Path | None = None) -> list[str]
     decision = check(command)
     if decision.verdict == REFUSE:
         raise NoSandbox(decision.reason)
-    return wrap(["/bin/bash", "-c", command], workspace_dir(), [documents_dir()], _command_env(), network, cwd)
+    return wrap(["/bin/bash", "-c", command], workspace_dir(), _documents(), _command_env(), network, cwd)
 
 
 def _mock(tool: str, **fields) -> dict:
@@ -170,12 +175,12 @@ def list_files(
     for root in _readable():
         summary = summaries.setdefault("workspace" if root == workspace_dir() else "documents",
                                        {"folders": {}, "files": [], "total_files": 0})  # fmt: skip
-        for p in root.rglob("*"):
+        for p in ([root] if root.is_file() else root.rglob("*")):  # a scope may name one file
             hidden = any(s.startswith(".") for s in p.relative_to(root).parts)
             if hidden or p.is_symlink() or not p.is_file() or not fnmatch.fnmatch(p.name, file_pattern):
                 continue
             stat = p.stat()
-            top = p.relative_to(root).parts
+            top = p.relative_to(root if root == workspace_dir() else documents_dir().resolve()).parts
             summary["total_files"] += 1
             if len(top) > 1:
                 summary["folders"][top[0]] = summary["folders"].get(top[0], 0) + 1

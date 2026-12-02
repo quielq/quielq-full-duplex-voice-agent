@@ -522,6 +522,49 @@ def test_scoped_read_finds_a_bare_file_name(scoped):
     assert "14 characters" in docs.read_document("security.md")["text"]
 
 
+def test_scoped_workspace_reads_only_the_agents_documents(scoped):
+    """The research agent builds pages, so the workspace server enforces the scope too (ADR-056)."""
+    assert "14 characters" in workspace.read_file(str(scoped / "it_policy" / "security.md"))["text"]
+    assert "outside" in workspace.read_file(str(scoped / "workouts" / "plan.md"))["error"]
+    assert "outside" in workspace.read_file(str(scoped / "it_policy_old.md"))["error"]
+    assert "outside" in workspace.grep("Squat", path=str(scoped / "workouts"))["error"]
+    listed = workspace.list_files()
+    assert [f["path"] for f in listed["files"]] == [str((scoped / "it_policy" / "security.md").resolve())]
+    assert listed["documents_summary"]["folders"] == {"it_policy": 1}
+    assert workspace.write_file("site/index.html", "<p>ok</p>").get("error") is None  # writing still works
+
+
+def test_scoped_task_clients_pass_the_scope_to_docs_and_workspace_only(monkeypatch):
+    import asyncio
+    import contextlib
+
+    from harness import mcp_tools
+
+    seen = {}
+
+    @contextlib.asynccontextmanager
+    async def fake(module, transport, data_dir, extra):
+        seen[module] = extra
+
+        class Client:
+            async def close(self):
+                pass
+
+        yield Client()
+
+    monkeypatch.setattr(mcp_tools, "server_client", fake)
+    servers = {k: mcp_tools.TASK_SERVERS[k] for k in ("docs", "knowledge", "workspace")}
+
+    async def go():
+        async with mcp_tools.task_clients("stdio", None, servers, ["me4"]):
+            pass
+
+    asyncio.run(go())
+    assert seen[mcp_tools.TASK_SERVERS["docs"]] == {"ME3_DOC_SCOPE": "me4"}
+    assert seen[mcp_tools.TASK_SERVERS["workspace"]] == {"ME3_DOC_SCOPE": "me4"}
+    assert seen[mcp_tools.TASK_SERVERS["knowledge"]] is None
+
+
 def test_scope_outside_documents_is_refused(data, monkeypatch):
     monkeypatch.setenv("ME3_DOC_SCOPE", "../workspace")
     with pytest.raises(docs.ScopeError):
