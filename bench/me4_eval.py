@@ -35,7 +35,9 @@ from pathlib import Path
 
 import yaml
 
-from harness.agents import Agent
+from dataclasses import replace
+
+from harness.agents import Agent, AgentStore
 from harness.bot import run_bot
 from harness.config import REPO_ROOT, load_config
 from harness.mcp_tools import TASK_SERVERS
@@ -114,6 +116,11 @@ def numbers_in(text: str) -> list[float]:
             continue
         scale = {"k": 1e3, "m": 1e6, "b": 1e9}.get(unit, UNITS.get(unit, 1))
         found.append(value * scale)
+    # "14 million 182 thousand", as a spoken reply writes it: the parts and their sum.
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(billion|million)\s*(?:and\s*)?(\d+(?:\.\d+)?)\s*(million|thousand)", text, re.IGNORECASE):
+        big, small = UNITS[m.group(2).lower()], UNITS[m.group(4).lower()]
+        if small < big:
+            found.append(float(m.group(1)) * big + float(m.group(3)) * small)
     return found + words_to_numbers(text)
 
 
@@ -164,12 +171,19 @@ def file_named(path: str, text: str) -> bool:
     return bool(words) and all(re.search(rf"\b{w}", low) for w in words)
 
 
+def _numbered(low: str, word: str, n: int) -> bool:
+    """"page 7" or "page seven", as the prompt asks for spoken numbers."""
+    if re.search(rf"\b{word}\s*{n}\b", low):
+        return True
+    return any(n in words_to_numbers(m.group(1)) for m in re.finditer(rf"\b{word}\s+([a-z][a-z -]*)", low))
+
+
 def place_named(ref: dict, text: str) -> bool:
     low = text.lower()
     if ref.get("page"):
-        return bool(re.search(rf"\b(page|p\.)\s*{ref['page']}\b", low))
+        return _numbered(low, r"(?:page|p\.)", int(ref["page"]))
     if ref.get("slide"):
-        return bool(re.search(rf"\bslide\s*{ref['slide']}\b", low))
+        return _numbered(low, "slide", int(ref["slide"]))
     if ref.get("sheet"):
         return ref["sheet"].lower() in low
     return True
@@ -245,9 +259,14 @@ def timings(events_path: Path) -> tuple[float | None, float | None]:
     return ms(first_audio), ms(last_reply)
 
 
-def eval_agent(folder: str, web: bool) -> tuple[Agent | None, dict[str, str]]:
-    """A document agent scoped to the corpus folder, or with ``web`` the generalist with docs and
-    the knowledge server's web search, since a document agent cannot leave its documents (ADR-039)."""
+def eval_agent(folder: str, web: bool, kind: str = "me4") -> tuple[Agent | None, dict[str, str]]:
+    """The agent that runs on the checking day: the built-in ``me4`` research agent with its own
+    prompt and tools, scoped to the corpus folder (ADR-055). ``kind="documents"`` is the earlier
+    setup, kept to compare with older runs: a document agent, or with ``web`` the generalist with
+    docs and the knowledge server, since a document agent cannot leave its documents (ADR-039)."""
+    if kind == "me4":
+        me4 = AgentStore(EVAL_DIR, load_config("mac").providers).builtins()["me4"]
+        return replace(me4, documents=[folder]), {"docs": TASK_SERVERS["docs"], "knowledge": TASK_SERVERS["knowledge"]}
     if web:
         return None, {"docs": TASK_SERVERS["docs"], "knowledge": TASK_SERVERS["knowledge"]}
     agent = Agent(id="me4_eval", name="ME4 eval", kind="documents", model="direct", color="#7ee0a1",
@@ -255,10 +274,10 @@ def eval_agent(folder: str, web: bool) -> tuple[Agent | None, dict[str, str]]:
     return agent, {"docs": TASK_SERVERS["docs"]}
 
 
-async def ask_all(cfg, questions: list[dict], folder: str, web: bool, out: Path) -> list[dict]:
+async def ask_all(cfg, questions: list[dict], folder: str, web: bool, out: Path, kind: str = "me4") -> list[dict]:
     rows = []
     for i, q in enumerate(questions, 1):
-        agent, servers = eval_agent(folder, web or q["needs_web"])
+        agent, servers = eval_agent(folder, web or q["needs_web"], kind)
         rec: dict = {"id": q["id"], "question": q["question"]}
         t0 = time.monotonic()
         try:
@@ -309,7 +328,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model", help="override the model of the chosen LLM provider")
     ap.add_argument("--kind", help="only questions of this kind, e.g. csv_agg")
     ap.add_argument("--limit", type=int, help="only the first N questions")
-    ap.add_argument("--web", action="store_true", help="every question gets web search, not only web ones")
+    ap.add_argument("--agent", choices=["me4", "documents"], default="me4",
+                    help="me4: the checking-day research agent (ADR-055); documents: the earlier document agent")  # fmt: skip
+    ap.add_argument("--web", action="store_true", help="with --agent documents: every question gets web search")
     ap.add_argument("--score", type=Path, help="score an earlier run's answers file instead of asking")
     args = ap.parse_args(argv)
 
@@ -347,7 +368,8 @@ def main(argv: list[str] | None = None) -> int:
         RUNS.mkdir(parents=True, exist_ok=True)
         out = RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}-{cfg.providers['stages']['llm']}.jsonl"
         print(f"{len(questions)} questions, llm={cfg.providers['stages']['llm']}, answers to {out}")
-        rows = asyncio.run(ask_all(cfg, questions, args.folder, args.web, out))
+        print(f"agent: {args.agent}")
+        rows = asyncio.run(ask_all(cfg, questions, args.folder, args.web, out, args.agent))
 
     if not rows:
         print("no answers to score")

@@ -5,13 +5,14 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from bench import me4_corpus as corpus
 from bench.cost_ledger import CostLedger, SpendRefused
-from servers import doc_index, vision
+from servers import doc_index, doc_tables, vision
 from servers.documents import extract_units
 from servers.tasks.docs import server as docs
 
@@ -241,3 +242,120 @@ def test_the_face_shows_one_ingest_line():
     assert ingest_line({"running": False, "vision_waiting": 12, "updated": 0}, 1000) == "Reading 12 scanned pages"
     assert "budget used" in ingest_line({"vision_waiting": 12, "vision_refused": "cap"}, 5)
     assert ingest_line({"running": False, "vision_waiting": 0, "updated": 99}, 100) == ""
+
+
+def test_pages_render_from_several_threads(built):
+    """pdfium is not thread safe; the background pass renders four pages at once (Dec 2 run: 898 failed)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    scan = built / "archive" / "signed_lease_memo_scan.pdf"
+    with ThreadPoolExecutor(4) as pool:
+        out = list(pool.map(lambda i: vision.images_for(scan, f"page {1 + i % 2}"), range(16)))
+    assert all(len(o) == 1 for o in out)
+
+
+def test_a_failed_read_is_counted_and_named(data, monkeypatch):
+    docs.local_search("lease")
+
+    class Broken:
+        def read(self, images, where):
+            raise TimeoutError("slow")
+
+    vp = vision.VisionPass(Broken(), concurrency=2)
+    vp.run_until_empty()
+    assert vp.read_ok == 0 and vp.failures == 9 and vp.last_error == "TimeoutError: slow"  # 3 units, 3 tries each
+
+
+def test_a_page_read_earlier_is_served_with_vision_off(data, monkeypatch):
+    with_fake_vision(monkeypatch, {"signed_lease_memo_scan.pdf, page 1": "Lease memo, page one."})
+    docs.local_search("lease")
+    docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=1)
+    monkeypatch.setattr(docs, "_vision", None)  # the stage is off now
+    page = docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=1)
+    assert page["text"] == "Lease memo, page one." and page["read_from"] == "page image"
+
+
+def test_a_relative_data_dir_still_keys_files_by_absolute_path(data, monkeypatch):
+    monkeypatch.chdir(data)
+    monkeypatch.setenv("ME3_DATA_DIR", ".")
+    doc_index.fast_pass([doc_index.documents_dir() / "me4"], procs=1)
+    with doc_index.opened() as db:
+        assert all(Path(p).is_absolute() for (p,) in db.execute("SELECT path FROM files"))
+
+
+def test_search_document_sees_what_vision_read(data, monkeypatch):
+    with_fake_vision(monkeypatch, {"signed_lease_memo_scan.pdf, page 2": "Rent PHP 810,000 a month."})
+    docs.local_search("lease")
+    docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=2)
+    m = docs.search_document("me4/archive/signed_lease_memo_scan.pdf", mode="pattern", pattern="810,000")
+    assert m["matches"][0]["loc"] == "page 2"
+
+
+def test_a_rebuild_reuses_what_vision_read(data, monkeypatch):
+    fake = with_fake_vision(monkeypatch, {"signed_lease_memo_scan.pdf, page 2": "Rent PHP 810,000."})
+    docs.local_search("lease")
+    docs.read_document("me4/archive/signed_lease_memo_scan.pdf", page=2)
+    doc_index.fast_pass([data / "documents" / "me4"], rebuild=True, procs=1)
+    with doc_index.opened() as db:
+        state = db.execute("SELECT status FROM vision WHERE path LIKE '%memo_scan.pdf' AND loc = 'page 2'").fetchone()
+    assert state == ("done",)
+    assert docs.local_search("Rent 810,000")["results"][0]["loc"] == "page 2"
+    assert len(fake.calls) == 1  # not read again
+
+
+# Tables as read-only SQL (ADR-053)
+
+
+def test_tables_load_with_number_columns(data):
+    names = {t["table"]: t for t in docs.list_tables()["tables"]}
+    trucks = names["fleet_register_trucks"]
+    assert trucks["loc"] == "sheet trucks" and trucks["rows"] == 120 and len(trucks["sample"]) == 3
+    assert {c["name"]: c["type"] for c in trucks["columns"]}["year"] == "INTEGER"
+    report = next(t for t in names.values() if t["path"].endswith("q3_2026_report.docx"))
+    assert report["loc"] == "table 1" and {c["type"] for c in report["columns"][1:]} == {"INTEGER"}
+
+
+def test_query_counts_and_names_its_source(data):
+    out = docs.query_table("SELECT count(*) FROM fleet_register_trucks WHERE year < 2018")
+    assert isinstance(out["rows"][0][0], int)
+    assert out["sources"] == [{"table": "fleet_register_trucks", "path": "me4/data/fleet_register.xlsx", "loc": "sheet trucks"}]
+
+
+@pytest.mark.parametrize("sql,why", [
+    ("DELETE FROM fleet_register_trucks", "only a SELECT"),
+    ("SELECT 1; SELECT 2", "one statement"),
+    ("SELECT * FROM catalog", "not in this agent"),
+    ("ATTACH DATABASE 'x.db' AS x", "only a SELECT"),
+    ("SELECT * FROM nope", "no such table"),
+])  # fmt: skip
+def test_query_refuses_anything_but_one_read(data, sql, why):
+    docs.list_tables()
+    assert why in docs.query_table(sql)["error"]
+
+
+def test_query_sees_only_its_scope(data, monkeypatch):
+    other = data / "documents" / "other"
+    other.mkdir()
+    (other / "secret.csv").write_text("a,b\n1,2\n3,4\n")
+    monkeypatch.delenv("ME3_DOC_SCOPE")
+    docs.index_documents()
+    monkeypatch.setenv("ME3_DOC_SCOPE", "me4")
+    assert "secret" not in {t["table"] for t in docs.list_tables()["tables"]}
+    assert "not in this agent" in docs.query_table("SELECT * FROM secret")["error"]
+    shadow = docs.query_table("WITH secret AS (SELECT 9 AS a) SELECT * FROM secret")
+    assert shadow["rows"] == [[9]] and shadow["sources"] == []  # the CTE, never the stored table
+
+
+def test_a_long_query_is_stopped_and_rows_are_capped(data, monkeypatch):
+    docs.list_tables()
+    monkeypatch.setattr(doc_tables, "TIME_LIMIT_S", 0.05)
+    slow = ("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n, fleet_register_trucks")
+    assert "longer than" in docs.query_table(slow)["error"]
+    monkeypatch.setattr(doc_tables, "TIME_LIMIT_S", 3.0)
+    out = docs.query_table("SELECT * FROM fleet_register_trucks, fleet_register_staff")
+    assert len(out["rows"]) <= doc_tables.MAX_ROWS and out["truncated"]
+
+
+def test_numbers_read_like_people_write_them():
+    assert doc_tables.number("1,234,500") == 1234500 and doc_tables.number("PHP 1,900") == 1900
+    assert doc_tables.number("12.5%") == 12.5 and doc_tables.number("2026-03-01") is None

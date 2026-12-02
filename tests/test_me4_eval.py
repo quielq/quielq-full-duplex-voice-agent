@@ -181,3 +181,17 @@ def test_repeated_ids_across_files_are_refused(tmp_path):
     a.write_text("questions:\n  - {id: x, kind: k, question: q, answer: a}\n")
     with pytest.raises(SystemExit):
         ev.load_questions([a, a])
+
+
+def test_the_eval_runs_the_checking_day_agent_by_default():
+    agent, servers = ev.eval_agent("me4_practice", web=False)
+    assert agent.id == "me4" and agent.kind == "research" and agent.documents == ["me4_practice"]
+    assert set(servers) == {"docs", "knowledge"}
+    old, old_servers = ev.eval_agent("me4", web=False, kind="documents")
+    assert old.kind == "documents" and set(old_servers) == {"docs"}
+
+
+def test_a_spoken_page_and_a_split_amount_count():
+    assert ev.place_named({"page": 7}, "per the World Bank update, page seven, growth was")
+    assert ev.place_named({"slide": 4}, "on slide 4") and not ev.place_named({"page": 7}, "page seventy")
+    assert 14_182_000 in ev.numbers_in("revenue was 14 million 182 thousand pesos")

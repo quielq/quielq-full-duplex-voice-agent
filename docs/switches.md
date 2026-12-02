@@ -29,7 +29,7 @@ Set in `tool_stages` in `configs/providers.yaml`, or per run with `ME3_TOOL_STAG
 | `comms` | `mock`, `bridge` | `mock` | `bridge` sends real messages through `scripts/mac_phone_bridge.py` (ADR-024) |
 | `pages` | `mock`, `github` | `mock` | `github` publishes to the repo in `ME3_PAGES_REPO` (ADR-049). One live publish, Nov 16 |
 | `delegate` | `fake`, `anthropic` | `fake` | Background worker on Haiku 5.5 (ADR-035). One live task, Nov 4 |
-| `vision` | `off`, `fake`, `anthropic` | `off` | Reads scanned pages, chart slides, and image files with Haiku 5.5 under the `anthropic_vision` cap (ADR-052). Not run live yet |
+| `vision` | `off`, `fake`, `anthropic` | `off` | Reads scanned pages, chart slides, and image files with Haiku 5.5 under the `anthropic_vision` cap, $1 a day (ADR-052). Live on the Mac, Dec 2 |
 
 `ME3_WORKSPACE_LIVE=1` makes `bash`, `serve` and `open_in_browser` real. They still pass the command policy and run in the OS sandbox, and refuse with no sandbox (ADR-026, ADR-034). Without it they are mocks. It also makes `open_published_site` real. `ME3_TOOL_STAGES=pages=github` makes `publish_site` real, to the one repo in `ME3_PAGES_REPO` (ADR-049).
 
@@ -60,7 +60,8 @@ Set in `tool_stages` in `configs/providers.yaml`, or per run with `ME3_TOOL_STAG
 |---|---|---|---|---|
 | Robot face | `ui.enabled` | off | `--ui` | 127.0.0.1 only (ADR-027, ADR-038). Live |
 | Spotify in the page | `ui.spotify_player` | off | `--spotify-player` | Needs Premium (ADR-031) |
-| Agent | `configs/agents.yaml`, `data/agents` | generalist (VIA: Generalist) | `--agent`, the picker | Document agents see four read tools only (ADR-039) |
+| Agent | `configs/agents.yaml`, `data/agents` | generalist (VIA: Generalist) | `--agent`, the picker | Document agents see six read tools only (ADR-039, ADR-053). `me4` is a research agent: those six plus web search, fetch, and weather (ADR-055) |
+| Typed fallback | the Chat tab's box, `POST /api/say` | on with the face | none | A typed line is a turn like a heard one, through the same tool policy; refused while a reply is being made (ADR-055). Fakes and the demo only |
 
 ## Never switchable
 

@@ -331,3 +331,80 @@ def test_document_agents_get_only_read_tools():
 def test_a_document_agent_reads_a_table_for_the_latest_entry(store):
     prompt = prompt_for(store.get("coach"), "")
     assert "list_documents" in prompt and "rather than searching for dates" in prompt
+
+
+# The research agent and the typed fallback (ADR-055)
+
+
+def test_the_research_agent_is_built_in_with_its_own_tools_and_prompt(store):
+    from harness.agents import RESEARCH_TOOLS, tools_for
+
+    me4 = store.get("me4")
+    assert me4.kind == "research" and me4.documents == ["me4"] and me4.builtin
+    assert tools_for(me4) == RESEARCH_TOOLS and set(DOCUMENT_TOOLS) < set(RESEARCH_TOOLS)
+    assert {"search", "fetch_content"} <= set(RESEARCH_TOOLS) and "write_file" not in RESEARCH_TOOLS
+    assert tools_for(store.get("coach")) == DOCUMENT_TOOLS and tools_for(store.get("generalist")) is None
+    prompt = prompt_for(me4, "generalist prompt")
+    assert "query_table" in prompt and "page seven" in prompt and "Never use the web for facts" in prompt
+
+
+def test_the_builder_cannot_make_a_research_agent(store, tmp_path):
+    saved = store.save({**form(), "kind": "research"})
+    assert saved.kind == "documents"  # the builder sets the kind itself
+    me4 = store.get("me4").public()
+    (tmp_path / "agents" / "custom.json").write_text(json.dumps([{**me4, "id": "sneaky", "documents": ["it_policy"]}]))
+    assert "sneaky" not in store.custom()  # a hand-edited research agent is skipped
+
+
+def test_a_research_agent_starts_docs_scoped_and_knowledge_only(cfg, store, tmp_path, monkeypatch):
+    import contextlib
+
+    from harness import bot
+
+    seen = {}
+
+    @contextlib.asynccontextmanager
+    async def fake_clients(transport, data_dir, servers, doc_scope):
+        seen.update(servers=dict(servers), scope=doc_scope)
+        raise RuntimeError("stop here")
+        yield  # pragma: no cover
+
+    emitted = []
+
+    class Log(bot.EventLog):
+        def emit(self, event, **fields):
+            emitted.append({"event": event, **fields})
+
+    monkeypatch.setattr(bot, "task_clients", fake_clients)
+    monkeypatch.setattr(bot, "EventLog", lambda _dir: Log(tmp_path / "logs"))
+    with pytest.raises(RuntimeError, match="stop here"):
+        asyncio.run(bot.run_bot(cfg, input_mode="text", turns=["hi"], data_dir=str(tmp_path),
+                                handle_sigint=False, agent=store.get("me4")))  # fmt: skip
+    assert set(seen["servers"]) == {"docs", "knowledge"} and seen["scope"] == ["me4"]
+    agent_event = next(e for e in emitted if e["event"] == "agent")
+    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r1"
+
+
+async def test_a_typed_line_needs_a_session_and_stays_short_and_same_site(tmp_path):
+    server, client = await _client(tmp_path)
+    try:
+        assert (await client.post("/api/say", json={"text": "hello"})).status == 409
+        said = []
+
+        async def say(text):
+            said.append(text)
+
+        server.on_say = say
+        assert (await client.post("/api/say", json={"text": "  "})).status == 400
+        assert (await client.post("/api/say", json={"text": "x" * 501})).status == 400
+        evil = await client.post("/api/say", json={"text": "yes"}, headers={"Origin": "https://evil.example"})
+        assert evil.status == 403
+        r = await client.post("/api/say", json={"text": " who manages Mayon Builders "})
+        assert r.status == 200 and said == ["who manages Mayon Builders"]
+        busy = await client.post("/api/say", json={"text": "and their phone?"})
+        assert busy.status == 409 and "still answering" in await busy.text() and len(said) == 1
+        server.state.on_event({"event": "audio_silent"})
+        server.state.activity = "idle"
+        assert (await client.post("/api/say", json={"text": "and their phone?"})).status == 200
+    finally:
+        await client.close()

@@ -7,8 +7,9 @@ marked ``visual``, and the vision pass in servers/vision.py reads it later.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 TEXT_TYPES = {".txt", ".md", ".csv", ".log", ".json", ".yaml", ".yml", ".py", ".html"}
@@ -17,6 +18,16 @@ PAGED_TYPES = {".pdf", ".pptx"}
 DOCUMENT_TYPES = TEXT_TYPES | IMAGE_TYPES | {".pdf", ".docx", ".xlsx", ".pptx"}
 SCAN_CHARS = 40  # a PDF page with less text than this and a picture on it is a scan
 SLIDE_TEXT_CHARS = 80  # a slide with a picture and less text than this besides its title is a chart
+PDFIUM = threading.RLock()  # pdfium is not thread safe: every call in a process goes through this lock
+
+
+@dataclass
+class Table:
+    """A table with a header row, for read-only SQL (ADR-053)."""
+
+    loc: str  # "", "sheet trucks", "table 2", "slide 3"
+    header: list[str]
+    rows: list[list[str]]
 
 
 @dataclass
@@ -24,6 +35,7 @@ class Unit:
     loc: str  # "page 7", "slide 4", "sheet trucks", or "" for a document with no pages
     text: str
     visual: bool = False  # a picture the text does not cover: the vision pass reads it
+    tables: list[Table] = field(default_factory=list)
 
 
 def extract_units(path: Path) -> list[Unit]:
@@ -33,12 +45,36 @@ def extract_units(path: Path) -> list[Unit]:
     if kind == ".pptx":
         return list(_pptx_units(path))
     if kind == ".docx":
-        return [Unit("", _docx_text(path))]
+        text, tables = _docx(path)
+        return [Unit("", text, tables=tables)]
     if kind == ".xlsx":
         return list(_xlsx_units(path))
     if kind in IMAGE_TYPES:
         return [Unit("", "", visual=True)]
-    return [Unit("", path.read_text(errors="replace"))]
+    text = path.read_text(errors="replace")
+    if kind == ".csv":
+        return [Unit("", text, tables=[t for t in [_csv_table(text)] if t])]
+    return [Unit("", text)]
+
+
+def _clean(rows: list[list]) -> list[list[str]]:
+    return [[("" if c is None else str(c)).strip() for c in r] for r in rows if any(("" if c is None else str(c)).strip() for c in r)]
+
+
+def as_table(loc: str, rows: list[list], min_rows: int = 1) -> Table | None:
+    """A header row and at least ``min_rows`` data rows, or nothing."""
+    rows = _clean(rows)
+    if len(rows) < 1 + min_rows or not any(rows[0]):
+        return None
+    width = len(rows[0])
+    return Table(loc, rows[0], [(r + [""] * width)[:width] for r in rows[1:]])
+
+
+def _csv_table(text: str) -> Table | None:
+    import csv
+    import io
+
+    return as_table("", list(csv.reader(io.StringIO(text))))
 
 
 def extract_text(path: Path) -> str:
@@ -51,11 +87,12 @@ def page_count(path: Path) -> int:
     if path.suffix.lower() == ".pdf":
         import pypdfium2 as pdfium
 
-        doc = pdfium.PdfDocument(path)
-        try:
-            return len(doc)
-        finally:
-            doc.close()
+        with PDFIUM:
+            doc = pdfium.PdfDocument(path)
+            try:
+                return len(doc)
+            finally:
+                doc.close()
     return len(extract_units(path))
 
 
@@ -64,11 +101,12 @@ def extract_unit(path: Path, number: int) -> Unit:
     if path.suffix.lower() == ".pdf":
         import pypdfium2 as pdfium
 
-        doc = pdfium.PdfDocument(path)
-        try:
-            return _pdf_page(doc, number - 1)
-        finally:
-            doc.close()
+        with PDFIUM:
+            doc = pdfium.PdfDocument(path)
+            try:
+                return _pdf_page(doc, number - 1)
+            finally:
+                doc.close()
     return extract_units(path)[number - 1]
 
 
@@ -87,12 +125,13 @@ def _pdf_page(doc, i: int) -> Unit:
 def _pdf_units(path: Path) -> Iterator[Unit]:
     import pypdfium2 as pdfium
 
-    doc = pdfium.PdfDocument(path)
-    try:
-        for i in range(len(doc)):
-            yield _pdf_page(doc, i)
-    finally:
-        doc.close()
+    with PDFIUM:
+        doc = pdfium.PdfDocument(path)
+        try:
+            units = [_pdf_page(doc, i) for i in range(len(doc))]
+        finally:
+            doc.close()
+    yield from units
 
 
 def table_lines(rows: list[list[str]]) -> list[str]:
@@ -106,16 +145,19 @@ def table_lines(rows: list[list[str]]) -> list[str]:
     return ["; ".join(f"{h}: {v}" if h else v for h, v in zip(header, r) if v) for r in body]
 
 
-def _docx_text(path: Path) -> str:
+def _docx(path: Path) -> tuple[str, list[Table]]:
     """Paragraphs and tables in document order. Headings become markdown headings, so the index
     can tell which section a chunk sits under."""
     from docx import Document
-    from docx.table import Table
+    from docx.table import Table as DocxTable
 
-    lines = []
+    lines, tables = [], []
     for block in Document(str(path)).iter_inner_content():
-        if isinstance(block, Table):
-            lines += table_lines([[c.text for c in row.cells] for row in block.rows])
+        if isinstance(block, DocxTable):
+            rows = [[c.text for c in row.cells] for row in block.rows]
+            lines += table_lines(rows)
+            if t := as_table(f"table {len(tables) + 1}", rows, min_rows=2):
+                tables.append(t)
             continue
         style = (block.style.name if block.style is not None else "") or ""
         level = style.removeprefix("Heading ").strip()
@@ -125,7 +167,7 @@ def _docx_text(path: Path) -> str:
             lines.append(f"# {block.text.strip()}")
         else:
             lines.append(block.text)
-    return "\n".join(lines)
+    return "\n".join(lines), tables
 
 
 def _shapes(shapes) -> Iterator:
@@ -142,14 +184,17 @@ def _pptx_units(path: Path) -> Iterator[Unit]:
     for n, slide in enumerate(Presentation(str(path)).slides, 1):
         title_shape = slide.shapes.title
         title = title_shape.text_frame.text.strip() if title_shape is not None else ""
-        lines, body_chars, pictures = ([f"# {title}"] if title else []), 0, 0
+        lines, body_chars, pictures, tables = ([f"# {title}"] if title else []), 0, 0, []
         for s in _shapes(slide.shapes):
             if title_shape is not None and s.shape_id == title_shape.shape_id:
                 continue
             if getattr(s, "has_table", False) and s.has_table:
-                rows = table_lines([[c.text for c in row.cells] for row in s.table.rows])
+                cells = [[c.text for c in row.cells] for row in s.table.rows]
+                rows = table_lines(cells)
                 lines += rows
                 body_chars += sum(map(len, rows))
+                if t := as_table(f"slide {n}", cells, min_rows=2):
+                    tables.append(t)
             elif s.has_text_frame and s.text_frame.text.strip():
                 lines.append(s.text_frame.text)
                 body_chars += len(s.text_frame.text.strip())
@@ -157,7 +202,7 @@ def _pptx_units(path: Path) -> Iterator[Unit]:
                 pictures += 1
         if slide.has_notes_slide and (notes := slide.notes_slide.notes_text_frame.text.strip()):
             lines.append(f"Speaker notes: {notes}")
-        yield Unit(f"slide {n}", "\n".join(lines), visual=pictures > 0 and body_chars < SLIDE_TEXT_CHARS)
+        yield Unit(f"slide {n}", "\n".join(lines), visual=pictures > 0 and body_chars < SLIDE_TEXT_CHARS, tables=tables)
 
 
 def _xlsx_units(path: Path) -> Iterator[Unit]:
@@ -167,7 +212,8 @@ def _xlsx_units(path: Path) -> Iterator[Unit]:
     try:
         for sheet in book:
             rows = [["" if c is None else str(c) for c in row] for row in sheet.iter_rows(values_only=True)]
-            yield Unit(f"sheet {sheet.title}", "\n".join(table_lines(rows)))
+            table = as_table(f"sheet {sheet.title}", rows)
+            yield Unit(f"sheet {sheet.title}", "\n".join(table_lines(rows)), tables=[table] if table else [])
     finally:
         book.close()
 
