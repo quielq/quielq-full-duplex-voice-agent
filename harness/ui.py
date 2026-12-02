@@ -139,6 +139,23 @@ class _FileCache:
 _files = _FileCache()
 
 
+INGEST_STALE_S = 300  # a fast pass that has not written for this long has stopped
+
+
+def ingest_line(progress: dict, now: float) -> str:
+    """One progress line for the document ingest (ADR-052), or nothing when there is nothing to say."""
+    if not progress or now - progress.get("updated", 0) > INGEST_STALE_S and progress.get("running"):
+        return ""
+    if progress.get("running"):
+        return f"Reading documents: {progress.get('files_done', 0)} of {progress.get('files_total', 0)} files"
+    waiting = progress.get("vision_waiting", 0)
+    if waiting and progress.get("vision_refused"):
+        return f"{waiting} scanned pages unread: vision budget used"
+    if waiting:
+        return f"Reading {waiting} scanned pages"
+    return ""
+
+
 def read_devices(data_dir: Path, now: float) -> dict:
     timers = _files.read(data_dir / "clock.json", {})
     pending = sorted((i for i in timers.values() if i["fires_at"] > now), key=lambda i: i["fires_at"])
@@ -148,6 +165,7 @@ def read_devices(data_dir: Path, now: float) -> dict:
         "timers": [{"kind": i["kind"], "label": i["label"], "fires_at": i["fires_at"],
                     "created_at": i.get("created_at")} for i in pending[:TIMERS_SHOWN]],  # fmt: skip
         "timers_more": max(0, len(pending) - TIMERS_SHOWN),
+        "ingest": ingest_line(_files.read(data_dir / "ingest_progress.json", {}), now),
     }
 
 

@@ -80,6 +80,8 @@
   .status { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; color: var(--muted); font-size: 15px; }
   .status b { color: var(--glow); font-weight: 600; white-space: nowrap; }
   #step { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #ingest { opacity: 0.7; white-space: nowrap; margin-left: 0.6em; }
+  #ingest:empty { display: none; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--glow); flex: none; }
   body[data-link="off"] .dot { background: var(--warn); }
   #mute { padding: 0 16px; }
@@ -301,7 +303,7 @@
 <main>
   <div class="top">
     <button id="agent-chip" aria-haspopup="dialog" aria-label="Choose an agent"><svg class="mini tinted" aria-hidden="true"><use href="#mini-robot"/></svg><span id="agent-name">VIA: Generalist</span><small>Change</small></button>
-    <div class="status" role="status"><i class="dot"></i><b id="state">Connecting</b><span id="step"></span></div>
+    <div class="status" role="status"><i class="dot"></i><b id="state">Connecting</b><span id="step"></span><span id="ingest"></span></div>
     <button id="mute" aria-pressed="false">Mute mic</button>
   </div>
 
@@ -707,6 +709,7 @@
     $("state").textContent = s.switching ? `Switching to ${s.switching}`
       : s.muted ? "Mic muted" : s.network_down ? "Connection lost" : s.voice_down ? "Voice is down" : LABELS[s.activity];
     $("step").textContent = s.step;
+    if (changed("ingest", s.ingest)) $("ingest").textContent = s.ingest || "";
     $("heard").textContent = s.heard;
     $("said").textContent = s.said;
     if (changed("agent", s.agent)) setAgent(s.agent);
