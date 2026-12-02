@@ -1,6 +1,6 @@
 # ADR-054: Measure a reranker before adding one
 
-Status: accepted, Dec 2, 2026 (Quiel). The bench is built. The trial waits for a Voyage AI account and key, which Quiel creates. Sources at the end.
+Status: accepted, Dec 2, 2026 (Quiel). The bench is built. The trial is paused (Quiel, Dec 3): the Voyage key works, but the account has no payment method and its first call was refused with a rate limit. BM25 stays. Sources at the end.
 
 ## Context
 
@@ -69,6 +69,11 @@ Run one measured trial. Adopt a reranker only if it clears a bar set in advance.
 - **Baseline after vision (Dec 2, all 910 pages read):** place@1 32, place@5 51, place@10 56, place@40 59 of 70, the same as the table above. The bar stands as written.
   - Ten of the misses are the `csv_agg` questions. No chunk holds a sum, so search never finds them, and since ADR-053 the agent answers them with `query_table` instead.
   - Leaving those ten out, the right place is in the top 5 for 51 of 60. Most of the rest are public report pages ranked 6 to 11, which is the reranker's best case.
+- **Trial paused, Dec 3.**
+  - Quiel added a Voyage key. The first rerank call came back `429 Too Many Requests`, so nothing was spent and the ledger recorded nothing.
+  - Voyage's rate-limit page gives limits only from Tier 1, which starts when a payment method is added (rerank-3: 2M tokens and 2,000 requests a minute). The 200M free tokens still apply after that. Each trial call sends about 16,000 tokens.
+  - The BM25 baseline on the practice corpus the same day was place@1 42, place@5 64, place@10 69 of 70, well above the 51 the bar was written against. Why it rose has not been checked. If the trial resumes, the bar keeps its gains over the day's baseline (+5 at place@5, +8 at place@1), which today means 69 and 50.
+  - Quiel paused the trial. BM25 stays, and `--rerank voyage` stays in the bench for a later run.
 
 ## Sources
 
@@ -76,4 +81,5 @@ Run one measured trial. Adopt a reranker only if it clears a bar set in advance.
 - Earlier rerank-2.5 pricing, $0.05 per million tokens, lite $0.02: https://modelpricewatch.com/models/voyage-rerank-2-5/ and https://www.developersdigest.tech/models/rerankers/voyage-ai (recheck on Voyage's own pricing page before the trial).
 - Cohere Rerank prices and what counts as a search: https://openrouter.ai/cohere/rerank-v3.5 and https://llmversus.com/blog/cohere-rerank-guide
 - Reranker latency comparison: https://ianas.fr/en/blog/2026/06/07/reranker-comparatif-cohere-bge-jina-voyage/
+- Voyage rate limits and tiers, checked Dec 3, 2026: https://docs.voyageai.com/docs/rate-limits
 - Retrieval figures: computed Dec 2, 2026 on `data/me4_eval` with `bench.me4_eval` gold questions.
