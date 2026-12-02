@@ -1,6 +1,6 @@
 # ADR-052: Two-pass ingest for the ME4 document zip
 
-Status: accepted. Quiel approved it on Dec 2, 2026, and it is built on fakes. The vision pass has not run live. Sources at the end.
+Status: accepted. Quiel approved it on Dec 2, 2026. Built, and run live on the Mac on Dec 2: the vision pass read all 910 practice pages, and a 1 GB test corpus ingested in 73 s. Not yet run on the Pi. Sources at the end.
 
 ## Context
 

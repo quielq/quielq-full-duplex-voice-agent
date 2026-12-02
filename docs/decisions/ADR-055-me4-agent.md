@@ -1,6 +1,6 @@
 # ADR-055: The ME4 agent, documents plus the web, with citations and a typed fallback
 
-Status: accepted. Quiel approved it on Dec 2, 2026, with a typed yes allowed. Built on fakes; not yet run live or on the Pi. It builds on ADR-052 (ingest), ADR-053 (tables), and ADR-054 (rerank).
+Status: accepted. Quiel approved it on Dec 2, 2026, with a typed yes allowed. Built, and run live on the Mac on Dec 2 (two rounds of the 73 questions, with Haiku 5.5 and Sonnet 5.5). Not yet run on the Pi. It builds on ADR-052 (ingest), ADR-053 (tables), and ADR-054 (rerank).
 
 ## Context
 
