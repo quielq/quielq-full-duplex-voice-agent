@@ -50,7 +50,9 @@ RUNS = EVAL_DIR / "runs"
 
 NOT_FOUND = re.compile(
     r"\b(not|no|isn't|aren't|doesn't|don't|couldn't|cannot|can't)\b[^.]{0,60}"
-    r"\b(document|documents|files|mention|cover|covered|find|found|information|say|listed)\b",
+    r"\b(document|documents|files|mention|cover|covered|find|found|information|say|listed)\b"
+    # "The documents don't give a dental cap": the documents first, then the negation (Dec 2)
+    r"|\b(documents|files)\b[^.]{0,20}\b(don't|do not|doesn't|does not)\s+(have|give|name|mention|list|say|cover|show|include)\b",
     re.IGNORECASE,
 )
 # The document agent's own way of saying it has no answer. A reply that says it never counts as
@@ -73,10 +75,20 @@ def words_to_numbers(text: str) -> list[float]:
     out: list[float] = []
     # Punctuation ends a number, so "That is seven. Seven trucks" is 7 twice, not 14.
     words = re.findall(r"[a-z]+|[.,;:!?]", text.lower().replace("-", " "))
+    # "twelve million, nine hundred seventy-five thousand": a comma after a scale word is part of
+    # the number, as speech writes it (Dec 2). "one and a half" is a whole plus 0.5.
+    words = [w for i, w in enumerate(words)
+             if not (w == "," and i and words[i - 1] in UNITS and i + 1 < len(words)
+                     and (words[i + 1] in SMALL or words[i + 1] in TENS))]  # fmt: skip
     total = current = 0.0
     seen = False
     frac: str | None = None
-    for w in [*words, "."]:
+    words = [*words, "."]
+    for i, w in enumerate(words):
+        if w == "and" and seen and words[i + 1 : i + 3] == ["a", "half"]:
+            current += 0.5
+            words[i + 1] = words[i + 2] = "and"  # consumed; "and" is skipped while in a number
+            continue
         if frac is not None and w in SMALL and SMALL[w] < 10:
             frac += str(SMALL[w])
             continue

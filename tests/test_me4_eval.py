@@ -195,3 +195,11 @@ def test_a_spoken_page_and_a_split_amount_count():
     assert ev.place_named({"page": 7}, "per the World Bank update, page seven, growth was")
     assert ev.place_named({"slide": 4}, "on slide 4") and not ev.place_named({"page": 7}, "page seventy")
     assert 14_182_000 in ev.numbers_in("revenue was 14 million 182 thousand pesos")
+
+
+def test_spoken_forms_a_careful_reply_uses():
+    assert 12_975_000 in ev.words_to_numbers("revenue was twelve million, nine hundred seventy-five thousand pesos")
+    assert 1.5 in ev.words_to_numbers("paid at one and a half times the hourly rate")
+    assert ev.words_to_numbers("That is seven. Seven trucks") == [7, 7]  # a full stop still ends a number
+    assert ev.NOT_FOUND.search("The documents don't give a dental benefit cap for employees.")
+    assert not ev.NOT_FOUND.search("The documents give a cap of five thousand pesos.")
