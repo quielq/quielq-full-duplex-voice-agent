@@ -60,7 +60,7 @@ Set in `tool_stages` in `configs/providers.yaml`, or per run with `ME3_TOOL_STAG
 |---|---|---|---|---|
 | Robot face | `ui.enabled` | off | `--ui` | 127.0.0.1 only (ADR-027, ADR-038). Live |
 | Spotify in the page | `ui.spotify_player` | off | `--spotify-player` | Needs Premium (ADR-031) |
-| Agent | `configs/agents.yaml`, `data/agents` | generalist (VIA: Generalist) | `--agent`, the picker | Document agents see four read tools only (ADR-039) |
+| Agent | `configs/agents.yaml`, `data/agents` | generalist (VIA: Generalist) | `--agent`, the picker | Document agents see six read tools only (ADR-039, ADR-053) |
 
 ## Never switchable
 

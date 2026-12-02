@@ -29,7 +29,7 @@ import yaml
 from harness.config import CONFIGS_DIR, REPO_ROOT, Config
 
 DIRECT = "direct"
-DOCUMENT_TOOLS = ("local_search", "search_document", "list_documents", "read_document")
+DOCUMENT_TOOLS = ("local_search", "search_document", "list_documents", "read_document", "list_tables", "query_table")
 NAME_MAX = 32
 DESCRIPTION_MAX = 120
 CUSTOM_MAX = 20

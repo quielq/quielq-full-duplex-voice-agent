@@ -12,7 +12,7 @@ import pytest
 
 from bench import me4_corpus as corpus
 from bench.cost_ledger import CostLedger, SpendRefused
-from servers import doc_index, vision
+from servers import doc_index, doc_tables, vision
 from servers.documents import extract_units
 from servers.tasks.docs import server as docs
 
@@ -302,3 +302,60 @@ def test_a_rebuild_reuses_what_vision_read(data, monkeypatch):
     assert docs.local_search("Rent 810,000")["results"][0]["loc"] == "page 2"
     assert len(fake.calls) == 1  # not read again
 
+
+# Tables as read-only SQL (ADR-053)
+
+
+def test_tables_load_with_number_columns(data):
+    names = {t["table"]: t for t in docs.list_tables()["tables"]}
+    trucks = names["fleet_register_trucks"]
+    assert trucks["loc"] == "sheet trucks" and trucks["rows"] == 120 and len(trucks["sample"]) == 3
+    assert {c["name"]: c["type"] for c in trucks["columns"]}["year"] == "INTEGER"
+    report = next(t for t in names.values() if t["path"].endswith("q3_2026_report.docx"))
+    assert report["loc"] == "table 1" and {c["type"] for c in report["columns"][1:]} == {"INTEGER"}
+
+
+def test_query_counts_and_names_its_source(data):
+    out = docs.query_table("SELECT count(*) FROM fleet_register_trucks WHERE year < 2018")
+    assert isinstance(out["rows"][0][0], int)
+    assert out["sources"] == [{"table": "fleet_register_trucks", "path": "me4/data/fleet_register.xlsx", "loc": "sheet trucks"}]
+
+
+@pytest.mark.parametrize("sql,why", [
+    ("DELETE FROM fleet_register_trucks", "only a SELECT"),
+    ("SELECT 1; SELECT 2", "one statement"),
+    ("SELECT * FROM catalog", "not in this agent"),
+    ("ATTACH DATABASE 'x.db' AS x", "only a SELECT"),
+    ("SELECT * FROM nope", "no such table"),
+])  # fmt: skip
+def test_query_refuses_anything_but_one_read(data, sql, why):
+    docs.list_tables()
+    assert why in docs.query_table(sql)["error"]
+
+
+def test_query_sees_only_its_scope(data, monkeypatch):
+    other = data / "documents" / "other"
+    other.mkdir()
+    (other / "secret.csv").write_text("a,b\n1,2\n3,4\n")
+    monkeypatch.delenv("ME3_DOC_SCOPE")
+    docs.index_documents()
+    monkeypatch.setenv("ME3_DOC_SCOPE", "me4")
+    assert "secret" not in {t["table"] for t in docs.list_tables()["tables"]}
+    assert "not in this agent" in docs.query_table("SELECT * FROM secret")["error"]
+    shadow = docs.query_table("WITH secret AS (SELECT 9 AS a) SELECT * FROM secret")
+    assert shadow["rows"] == [[9]] and shadow["sources"] == []  # the CTE, never the stored table
+
+
+def test_a_long_query_is_stopped_and_rows_are_capped(data, monkeypatch):
+    docs.list_tables()
+    monkeypatch.setattr(doc_tables, "TIME_LIMIT_S", 0.05)
+    slow = ("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n, fleet_register_trucks")
+    assert "longer than" in docs.query_table(slow)["error"]
+    monkeypatch.setattr(doc_tables, "TIME_LIMIT_S", 3.0)
+    out = docs.query_table("SELECT * FROM fleet_register_trucks, fleet_register_staff")
+    assert len(out["rows"]) <= doc_tables.MAX_ROWS and out["truncated"]
+
+
+def test_numbers_read_like_people_write_them():
+    assert doc_tables.number("1,234,500") == 1234500 and doc_tables.number("PHP 1,900") == 1900
+    assert doc_tables.number("12.5%") == 12.5 and doc_tables.number("2026-03-01") is None

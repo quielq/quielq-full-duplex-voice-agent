@@ -28,7 +28,7 @@ from typing import Annotated, Literal
 from fastmcp import FastMCP
 from pydantic import Field
 
-from servers import doc_index, vision
+from servers import doc_index, doc_tables, vision
 from servers.common import OutsideRoots, ToolCallLog, documents_dir, inside, serve, workspace_dir
 from servers.doc_index import CHUNK_CHARS, OVERLAP_CHARS, csv_rows, files_under
 from servers.documents import PAGED_TYPES, Unit, extract_unit, extract_units, page_count
@@ -267,6 +267,44 @@ def _table_shape(path: Path) -> dict:
         "first_row": rows[0][:ROW_PREVIEW_CHARS],
         "last_row": rows[-1][:ROW_PREVIEW_CHARS],
     }
+
+
+def _in_scope(path: str) -> bool:
+    roots = [str(r.resolve()) for r in _roots()]
+    return any(path == r or path.startswith(r + os.sep) for r in roots)
+
+
+@mcp.tool(
+    annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+)
+def list_tables() -> dict:
+    """List the tables in your documents (CSV files, spreadsheet sheets, and tables in Word files
+    and slides) as SQL tables, with their columns, row counts, and three sample rows. Call it
+    before query_table, to see the table and column names and how values are written."""
+    _ensure_indexed(_roots())
+    tables = doc_tables.catalog(_in_scope)
+    for t in tables:
+        t["path"] = _shown(Path(t["path"]))
+    return {"tables": tables}
+
+
+@mcp.tool(
+    annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+)
+def query_table(
+    sql: Annotated[str, Field(min_length=1, max_length=4000, description="One SQLite SELECT over tables from list_tables")],
+) -> dict:
+    """Run one read-only SQLite SELECT over the document tables, for counts, sums, averages,
+    filters, and the largest or smallest values. Returns up to 200 rows and the files and sheets
+    it read, so you can cite them."""
+    _ensure_indexed(_roots())
+    try:
+        out = doc_tables.query(sql, _in_scope)
+    except doc_tables.QueryRefused as e:
+        return {"error": str(e)}
+    for s in out["sources"]:
+        s["path"] = _shown(Path(s["path"]))
+    return out
 
 
 def _unit_text(target: Path, unit: Unit) -> tuple[str, str | None]:

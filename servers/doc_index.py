@@ -31,6 +31,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import contextmanager
 from pathlib import Path
 
+from servers import doc_tables
 from servers.common import data_dir, documents_dir
 from servers.documents import DOCUMENT_TYPES, IMAGE_TYPES, Unit, extract_units
 
@@ -154,6 +155,7 @@ def queue_order(paths: list[Path]) -> list[Path]:
 
 
 def forget(db: sqlite3.Connection, key: str) -> None:
+    doc_tables.forget_file(key)
     db.execute("DELETE FROM chunks WHERE path = ?", (key,))
     db.execute("DELETE FROM vision WHERE path = ?", (key,))
     db.execute("DELETE FROM files WHERE path = ?", (key,))
@@ -179,6 +181,8 @@ def write_file(db: sqlite3.Connection, path: Path, units: list[Unit] | None) -> 
             if done:
                 db.executemany("INSERT INTO chunks VALUES (?, ?, ?, ?, 'vision', ?)",
                                ((key, title, section, u.loc, c) for section, c in text_chunks(seen[u.loc])))  # fmt: skip
+    if tables := [t for u in units for t in u.tables]:
+        doc_tables.write_file(path, tables)
     db.execute("INSERT INTO files VALUES (?, ?, ?, 'indexed')", (key, stat.st_mtime, stat.st_size))
 
 
@@ -269,6 +273,7 @@ def _fast_pass(roots: list[Path], rebuild: bool, procs: int, on_file) -> dict:
         if rebuild:
             for table in ("files", "chunks", "vision"):
                 db.execute(f"DELETE FROM {table}")
+            doc_tables.tables_path().unlink(missing_ok=True)
         known = {p: (m, s) for p, m, s in db.execute("SELECT path, mtime, size FROM files")}
         todo, unchanged, seen = [], 0, set()
         for root in roots:

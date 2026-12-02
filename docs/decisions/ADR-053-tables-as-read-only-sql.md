@@ -1,6 +1,6 @@
 # ADR-053: Tables as read-only SQL for document agents
 
-Status: proposed, Dec 2, 2026. Waiting for Quiel's approval before any code. Sources at the end.
+Status: accepted. Quiel approved it on Dec 2, 2026, and it is built on fakes. Sources at the end.
 
 ## Context
 
@@ -65,6 +65,14 @@ CLAUDE.md says a document agent "sees only the four read tools". That becomes si
 1. Tests on fakes: types, names, the scope check refusing another agent's table, writes refused, multiple statements refused, the time limit, and the row limit.
 2. Time the table load on the Mac, then on the Pi, for the 20,000 row CSV and a 200 MB CSV made by the corpus generator.
 3. A live rerun of the CSV, xlsx, compute, and multi-document questions (about 25 questions, under $0.02), compared with the Dec 2 rerun.
+
+## As built (Dec 2, 2026)
+
+- `servers/doc_tables.py` holds the loader, the catalog, and `query`. `servers/documents.py` returns each unit's tables, and the fast pass writes them in the same step as the chunks.
+- The authorizer allows a name from `WITH` only when no stored table has that name, so a CTE cannot borrow the name of another agent's table to read it. A CTE that shadows such a name reads only its own rows. Recursive CTEs are allowed and stopped by the time limit.
+- A refused table says "that table is not in this agent's tables; call list_tables", so the model can recover.
+- Live, Dec 2, with the `me4` agent: CSV sums 10 of 10 (3 of 10 before), xlsx 4 of 4, compute 2 of 2, each citing its file and sheet.
+- On the practice corpus, the March delayed count for Iloilo returned 52 and the Q3 revenue sum 180,964,000, both right.
 
 ## Sources
 
