@@ -329,7 +329,7 @@ def main() -> None:
     with opened() as db:
         waiting = vision_waiting(db)
     print(f"\n{result} in {time.monotonic() - t0:.1f} s; {waiting} pages wait for the vision pass")
-    if args.vision is not None and waiting:
+    if args.vision is not None:
         from servers import vision
         from servers.common import ledger, tool_stage
 
@@ -337,7 +337,9 @@ def main() -> None:
         if read is None:
             raise SystemExit("the vision stage is off: set ME3_TOOL_STAGES=vision=fake or vision=anthropic")
         with opened() as db:  # pages that failed before get their tries back
-            db.execute("UPDATE vision SET status = 'pending', attempts = 0 WHERE status = 'failed'")
+            retried = db.execute("UPDATE vision SET status = 'pending', attempts = 0 WHERE status = 'failed'").rowcount
+        if retried:
+            print(f"{retried} pages that failed before are queued again")
         before, t1 = ledger().spent_today(vision.PROVIDER), time.monotonic()
         vp = vision.VisionPass(read)
         vp.run_until_empty(None if args.vision < 0 else args.vision)
