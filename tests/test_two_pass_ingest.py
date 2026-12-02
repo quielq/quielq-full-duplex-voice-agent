@@ -241,3 +241,25 @@ def test_the_face_shows_one_ingest_line():
     assert ingest_line({"running": False, "vision_waiting": 12, "updated": 0}, 1000) == "Reading 12 scanned pages"
     assert "budget used" in ingest_line({"vision_waiting": 12, "vision_refused": "cap"}, 5)
     assert ingest_line({"running": False, "vision_waiting": 0, "updated": 99}, 100) == ""
+
+
+def test_pages_render_from_several_threads(built):
+    """pdfium is not thread safe; the background pass renders four pages at once (Dec 2 run: 898 failed)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    scan = built / "archive" / "signed_lease_memo_scan.pdf"
+    with ThreadPoolExecutor(4) as pool:
+        out = list(pool.map(lambda i: vision.images_for(scan, f"page {1 + i % 2}"), range(16)))
+    assert all(len(o) == 1 for o in out)
+
+
+def test_a_failed_read_is_counted_and_named(data, monkeypatch):
+    docs.local_search("lease")
+
+    class Broken:
+        def read(self, images, where):
+            raise TimeoutError("slow")
+
+    vp = vision.VisionPass(Broken(), concurrency=2)
+    vp.run_until_empty()
+    assert vp.read_ok == 0 and vp.failures == 9 and vp.last_error == "TimeoutError: slow"  # 3 units, 3 tries each

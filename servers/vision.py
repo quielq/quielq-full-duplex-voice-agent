@@ -23,7 +23,7 @@ from typing import Protocol
 from bench.cost_ledger import CostLedger, SpendRefused
 from servers import doc_index
 from servers.common import _providers, ledger, tool_stage
-from servers.documents import IMAGE_TYPES, slide_pictures
+from servers.documents import IMAGE_TYPES, PDFIUM, slide_pictures
 
 PROVIDER = "anthropic_vision"
 RENDER_DPI = 150
@@ -116,12 +116,14 @@ def images_for(path: Path, loc: str) -> list[Image]:
     if kind == ".pdf":
         import pypdfium2 as pdfium
 
-        doc = pdfium.PdfDocument(path)
-        try:
-            page = doc[int(loc.removeprefix("page ")) - 1]
-            return [_jpeg(page.render(scale=RENDER_DPI / 72).to_pil())]
-        finally:
-            doc.close()
+        with PDFIUM:
+            doc = pdfium.PdfDocument(path)
+            try:
+                page = doc[int(loc.removeprefix("page ")) - 1]
+                picture = page.render(scale=RENDER_DPI / 72).to_pil()
+            finally:
+                doc.close()
+        return [_jpeg(picture)]
     if kind == ".pptx":
         return slide_pictures(path, int(loc.removeprefix("slide ")))
     if kind in IMAGE_TYPES:
@@ -137,6 +139,8 @@ class VisionPass:
     def __init__(self, read: Reader, concurrency: int = CONCURRENCY):
         self.reader, self.concurrency = read, concurrency
         self.refused: str | None = None  # the cap's message once a call is refused
+        self.read_ok = self.failures = 0
+        self.last_error: str | None = None  # the latest failure, for the ingest command to report
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -179,7 +183,9 @@ class VisionPass:
             self._stop.set()
             self._set(path, loc, "pending")
             return
-        except Exception:  # noqa: BLE001, a bad page or a dropped connection: try it again later
+        except Exception as e:  # noqa: BLE001, a bad page or a dropped connection: try it again later
+            self.failures += 1
+            self.last_error = f"{type(e).__name__}: {str(e)[:200]}"
             with doc_index.opened() as db:
                 db.execute("UPDATE vision SET attempts = attempts + 1, status = CASE WHEN attempts + 1 >= ? "
                            "THEN 'failed' ELSE 'pending' END WHERE path = ? AND loc = ?", (ATTEMPTS, path, loc))  # fmt: skip
@@ -192,6 +198,7 @@ class VisionPass:
             db.executemany("INSERT INTO chunks VALUES (?, ?, ?, ?, 'vision', ?)",
                            ((path, title, section, loc, c) for section, c in doc_index.text_chunks(text)))  # fmt: skip
             db.execute("UPDATE vision SET status = 'done' WHERE path = ? AND loc = ?", (path, loc))
+        self.read_ok += 1
 
     @staticmethod
     def _set(path: str, loc: str, status: str) -> None:
@@ -223,8 +230,9 @@ class VisionPass:
 
     # The background pass
 
-    def run_until_empty(self) -> int:
-        """Read every queued unit, a few at a time. Returns how many were read."""
+    def run_until_empty(self, limit: int | None = None) -> int:
+        """Read every queued unit (or the first ``limit``), a few at a time. Returns how many were taken
+        from the queue; ``read_ok`` and ``failures`` say how that went."""
         db = doc_index.connect()
         read = 0
         try:
@@ -232,7 +240,8 @@ class VisionPass:
             db.commit()
             with ThreadPoolExecutor(self.concurrency) as pool:
                 while not self._stop.is_set():
-                    batch = [r for r in (self._claim(db) for _ in range(self.concurrency)) if r]
+                    take = self.concurrency if limit is None else min(self.concurrency, limit - read)
+                    batch = [r for r in (self._claim(db) for _ in range(take)) if r]
                     if not batch:
                         break
                     list(pool.map(lambda r: self._read(*r), batch))

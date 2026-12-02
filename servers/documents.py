@@ -7,6 +7,7 @@ marked ``visual``, and the vision pass in servers/vision.py reads it later.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,7 @@ PAGED_TYPES = {".pdf", ".pptx"}
 DOCUMENT_TYPES = TEXT_TYPES | IMAGE_TYPES | {".pdf", ".docx", ".xlsx", ".pptx"}
 SCAN_CHARS = 40  # a PDF page with less text than this and a picture on it is a scan
 SLIDE_TEXT_CHARS = 80  # a slide with a picture and less text than this besides its title is a chart
+PDFIUM = threading.RLock()  # pdfium is not thread safe: every call in a process goes through this lock
 
 
 @dataclass
@@ -51,11 +53,12 @@ def page_count(path: Path) -> int:
     if path.suffix.lower() == ".pdf":
         import pypdfium2 as pdfium
 
-        doc = pdfium.PdfDocument(path)
-        try:
-            return len(doc)
-        finally:
-            doc.close()
+        with PDFIUM:
+            doc = pdfium.PdfDocument(path)
+            try:
+                return len(doc)
+            finally:
+                doc.close()
     return len(extract_units(path))
 
 
@@ -64,11 +67,12 @@ def extract_unit(path: Path, number: int) -> Unit:
     if path.suffix.lower() == ".pdf":
         import pypdfium2 as pdfium
 
-        doc = pdfium.PdfDocument(path)
-        try:
-            return _pdf_page(doc, number - 1)
-        finally:
-            doc.close()
+        with PDFIUM:
+            doc = pdfium.PdfDocument(path)
+            try:
+                return _pdf_page(doc, number - 1)
+            finally:
+                doc.close()
     return extract_units(path)[number - 1]
 
 
@@ -87,12 +91,13 @@ def _pdf_page(doc, i: int) -> Unit:
 def _pdf_units(path: Path) -> Iterator[Unit]:
     import pypdfium2 as pdfium
 
-    doc = pdfium.PdfDocument(path)
-    try:
-        for i in range(len(doc)):
-            yield _pdf_page(doc, i)
-    finally:
-        doc.close()
+    with PDFIUM:
+        doc = pdfium.PdfDocument(path)
+        try:
+            units = [_pdf_page(doc, i) for i in range(len(doc))]
+        finally:
+            doc.close()
+    yield from units
 
 
 def table_lines(rows: list[list[str]]) -> list[str]:

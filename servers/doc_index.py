@@ -312,6 +312,8 @@ def main() -> None:
     ap.add_argument("--name", default="me4", help="Folder under documents, the agent's scope")
     ap.add_argument("--procs", type=int, default=PARSE_PROCESSES)
     ap.add_argument("--rebuild", action="store_true")
+    ap.add_argument("--vision", type=int, nargs="?", const=-1, metavar="PAGES",
+                    help="then read waiting pages with the vision stage (all, or the first PAGES); spends money when live")
     args = ap.parse_args()
     folder = documents_dir() / args.name
     t0 = time.monotonic()
@@ -327,6 +329,23 @@ def main() -> None:
     with opened() as db:
         waiting = vision_waiting(db)
     print(f"\n{result} in {time.monotonic() - t0:.1f} s; {waiting} pages wait for the vision pass")
+    if args.vision is not None and waiting:
+        from servers import vision
+        from servers.common import ledger, tool_stage
+
+        read = vision.reader()
+        if read is None:
+            raise SystemExit("the vision stage is off: set ME3_TOOL_STAGES=vision=fake or vision=anthropic")
+        with opened() as db:  # pages that failed before get their tries back
+            db.execute("UPDATE vision SET status = 'pending', attempts = 0 WHERE status = 'failed'")
+        before, t1 = ledger().spent_today(vision.PROVIDER), time.monotonic()
+        vp = vision.VisionPass(read)
+        vp.run_until_empty(None if args.vision < 0 else args.vision)
+        usd = ledger().spent_today(vision.PROVIDER) - before
+        each = f", ${usd / vp.read_ok:.5f} a page" if vp.read_ok else ""
+        print(f"vision ({tool_stage('vision')}): read {vp.read_ok} pages in {time.monotonic() - t1:.1f} s "
+              f"for ${usd:.4f}{each}; {vp.failures} failed tries"
+              + (f", last: {vp.last_error}" if vp.last_error else "") + (f"; stopped: {vp.refused}" if vp.refused else ""))
 
 
 if __name__ == "__main__":
