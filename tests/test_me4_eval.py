@@ -197,6 +197,23 @@ def test_a_spoken_page_and_a_split_amount_count():
     assert 14_182_000 in ev.numbers_in("revenue was 14 million 182 thousand pesos")
 
 
+def test_error_bars_grow_when_a_kind_fails_together():
+    values = [1.0] * 6 + [0.0] * 4
+    spread = ["a", "b", "c", "d", "e", "f", "a", "b", "c", "d"]
+    together = ["a"] * 6 + ["b"] * 4
+    assert ev.clustered_se(values, together) > ev.clustered_se(values, spread)
+    assert abs(ev.plain_se(values) - (0.6 * 0.4 / 9) ** 0.5) < 1e-9
+
+
+def test_compare_pairs_the_same_questions():
+    a = [{"id": "q1", "kind": "k", "answer": False, "cited": True, "reply_ms": 900, "first_audio_ms": 500, "usd": 0.001},
+         {"id": "q2", "kind": "k", "answer": True, "cited": True, "reply_ms": 800, "first_audio_ms": 400, "usd": 0.001}]
+    b = [dict(a[0], answer=True, reply_ms=1500, usd=0.02), dict(a[1], reply_ms=1200, usd=0.02)]
+    out = ev.compare(a, b)
+    assert out["n"] == 2 and out["answer"]["diff"] == 0.5 and out["answer"]["b_better"] == 1
+    assert out["reply_ms_diff_p50"] in (400, 600)
+
+
 def test_spoken_forms_a_careful_reply_uses():
     assert 12_975_000 in ev.words_to_numbers("revenue was twelve million, nine hundred seventy-five thousand pesos")
     assert 1.5 in ev.words_to_numbers("paid at one and a half times the hourly rate")
