@@ -12,6 +12,7 @@ dependencies = [
     "openpyxl>=3.1,<4",
     "pipecat-ai[anthropic,cartesia,deepgram,groq,local,mcp,silero]==1.13.0",
     "pypdf>=5,<7",
+    "pypdfium2==5.15.2",
     "python-docx>=1.1,<2",
     "python-dotenv>=1.2.4",
     "python-pptx>=1.0.2,<2",
