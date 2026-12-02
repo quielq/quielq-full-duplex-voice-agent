@@ -1,9 +1,14 @@
 """Docs MCP server: keyword search over local documents, with BM25 on SQLite FTS5 (ADR-021).
 
-The index lives at $ME3_DATA_DIR/docs_index.db. Documents stay where they are, under the
-documents and workspace folders. No embeddings: only VAD, Smart Turn, and audio run locally.
-Words are stemmed, so "renewals" finds "renewal", and each hit carries its document's title
-and the heading it sits under, so the model can say where an answer came from (ADR-050).
+The index lives at $ME3_DATA_DIR/docs_index.db (servers/doc_index.py). Documents stay where they
+are, under the documents and workspace folders. No embeddings: only VAD, Smart Turn, and audio run
+locally. Words are stemmed, so "renewals" finds "renewal", and each hit carries its document's
+title, the heading it sits under, and its page, slide, or sheet, so the model can say where an
+answer came from (ADR-050, ADR-052).
+
+Pages that are pictures (scans, chart slides, image files) are read by the vision pass
+(servers/vision.py) in the background when the ``vision`` stage is on, and at once when the agent
+reads such a page.
 
 A document agent (ADR-039) starts this server with ME3_DOC_SCOPE, a comma-separated list of
 folders or files under the documents folder. Every tool then sees only those paths, so the
@@ -16,30 +21,32 @@ import csv
 import io
 import os
 import re
-import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
 from fastmcp import FastMCP
 from pydantic import Field
 
-from servers.common import OutsideRoots, ToolCallLog, data_dir, documents_dir, inside, serve, workspace_dir
-from servers.documents import DOCUMENT_TYPES, extract_text
+from servers import doc_index, vision
+from servers.common import OutsideRoots, ToolCallLog, documents_dir, inside, serve, workspace_dir
+from servers.doc_index import CHUNK_CHARS, OVERLAP_CHARS, csv_rows, files_under
+from servers.documents import PAGED_TYPES, Unit, extract_unit, extract_units, page_count
 
 mcp = FastMCP("docs", instructions="Index local documents, then search them by keyword.")
 mcp.add_middleware(ToolCallLog("docs"))
 
-CHUNK_CHARS = 1600
-OVERLAP_CHARS = 200
+__all__ = ["CHUNK_CHARS", "OVERLAP_CHARS", "csv_rows"]
 SNIPPET_CHARS = 500
-READ_CHARS = 12000  # one read_document page: the customer list fits in one
+READ_CHARS = 12000  # one read_document page of plain text: the customer list fits in one
 ROW_PREVIEW_CHARS = 240
 TABLES_DESCRIBED = 20  # each table is read to describe it, so only the first few
-HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
+HEADING = doc_index.HEADING
 SUFFIXES = ("ations", "ation", "ings", "ing", "ies", "ed", "es", "ly", "al", "s")
+NO_TEXT = "This page is a picture with no text layer, and the vision pass is off or has no budget left."
 _scope_indexed = False
+_vision: vision.VisionPass | None = None
+_vision_checked = False
 
 
 class ScopeError(ValueError):
@@ -117,107 +124,20 @@ def _shown(path: Path) -> str:
     return path.name
 
 
-@contextmanager
-def _db() -> Iterator[sqlite3.Connection]:
-    db = sqlite3.connect(data_dir() / "docs_index.db")
-    db.execute("CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, mtime REAL, size INTEGER)")
-    made = db.execute("SELECT sql FROM sqlite_master WHERE name = 'chunks'").fetchone()
-    if made and "porter" not in made[0]:  # an index from before ADR-050: build it again
-        db.execute("DROP TABLE chunks")
-        db.execute("DELETE FROM files")
-    db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING fts5("
-               "path UNINDEXED, title UNINDEXED, section UNINDEXED, text, tokenize = 'porter unicode61')")  # fmt: skip
-    try:
-        with db:
-            yield db
-    finally:
-        db.close()
-
-
-def csv_rows(text: str) -> list[str]:
-    """One line per row, each with its column names, so a chunk still makes sense on its own."""
-    reader = csv.reader(io.StringIO(text))
-    header = next(reader, [])
-    return ["; ".join(f"{h}: {v}" for h, v in zip(header, row) if v) for row in reader if any(row)]
-
-
-def line_chunks(lines: list[str]) -> Iterator[str]:
-    """Whole lines up to CHUNK_CHARS, so no row is cut in two."""
-    chunk: list[str] = []
-    size = 0
-    for line in lines:
-        if chunk and size + len(line) > CHUNK_CHARS:
-            yield "\n".join(chunk)
-            chunk, size = [], 0
-        chunk.append(line)
-        size += len(line) + 1
-    if chunk:
-        yield "\n".join(chunk)
-
-
-def doc_title(path: Path, text: str) -> str:
-    """The document's first heading, or its file name in plain words."""
-    first = HEADING.search(text[:CHUNK_CHARS]) if path.suffix.lower() != ".csv" else None
-    return first.group(1) if first else path.stem.replace("_", " ").replace("-", " ").capitalize()
-
-
-def index_chunks(path: Path, text: str) -> Iterator[tuple[str, str]]:
-    """Each chunk with the heading it sits under: the last one at or just before its start."""
-    if path.suffix.lower() == ".csv":
-        yield from (("", c) for c in line_chunks(csv_rows(text)))
-        return
-    headings = [(m.start(), m.group(1)) for m in HEADING.finditer(text)]
-    step = CHUNK_CHARS - OVERLAP_CHARS
-    for i, chunk in enumerate(chunks(text)):
-        before = [name for at, name in headings if at <= i * step + OVERLAP_CHARS]
-        yield (before[-1] if before else ""), chunk
-
-
-def chunks(text: str) -> Iterator[str]:
-    step = CHUNK_CHARS - OVERLAP_CHARS
-    for start in range(0, max(len(text) - OVERLAP_CHARS, 1), step):
-        yield text[start : start + CHUNK_CHARS]
-
-
-def _files(root: Path) -> Iterator[Path]:
-    paths = [root] if root.is_file() else sorted(root.rglob("*"))
-    for p in paths:
-        hidden = any(part.startswith(".") for part in p.relative_to(root).parts) if p != root else False
-        if p.is_file() and p.suffix.lower() in DOCUMENT_TYPES and not hidden:
-            yield p
+def _vision_pass() -> vision.VisionPass | None:
+    """The vision pass for this server, started on first use when the stage is on."""
+    global _vision, _vision_checked
+    if not _vision_checked:
+        _vision_checked = True
+        if (read := vision.reader()) is not None:
+            _vision = vision.VisionPass(read)
+            if os.environ.get("ME3_VISION_BACKGROUND", "1") != "0":
+                _vision.start()
+    return _vision
 
 
 def _ingest(roots: list[Path], rebuild: bool = False) -> dict:
-    indexed = skipped = 0
-    failed: list[str] = []
-    with _db() as db:
-        if rebuild:
-            db.execute("DELETE FROM files")
-            db.execute("DELETE FROM chunks")
-        known = {p: (m, s) for p, m, s in db.execute("SELECT path, mtime, size FROM files")}
-        for root in roots:
-            for path in _files(root):
-                stat, key = path.stat(), str(path)
-                if known.get(key) == (stat.st_mtime, stat.st_size):
-                    skipped += 1
-                    continue
-                try:
-                    text = extract_text(path)
-                except Exception:  # noqa: BLE001, one bad file must not stop the rest
-                    failed.append(path.name)
-                    continue
-                db.execute("DELETE FROM chunks WHERE path = ?", (key,))
-                title = doc_title(path, text)
-                db.executemany("INSERT INTO chunks VALUES (?, ?, ?, ?)",
-                               ((key, title, section, c) for section, c in index_chunks(path, text)))  # fmt: skip
-                db.execute("INSERT OR REPLACE INTO files VALUES (?, ?, ?)", (key, stat.st_mtime, stat.st_size))
-                indexed += 1
-        for key in known:
-            if not Path(key).exists():
-                db.execute("DELETE FROM chunks WHERE path = ?", (key,))
-                db.execute("DELETE FROM files WHERE path = ?", (key,))
-        total = db.execute("SELECT count(*) FROM files").fetchone()[0]
-    return {"indexed": indexed, "unchanged": skipped, "failed": failed, "total_files": total}
+    return doc_index.fast_pass(roots, rebuild, procs=int(os.environ.get("ME3_PARSE_PROCESSES", 3)), wait=False)
 
 
 @mcp.tool(
@@ -232,21 +152,32 @@ def index_documents(
         roots = [inside(path, _roots())] if path else _roots()
     except OutsideRoots as e:
         return {"error": str(e)}
-    return _ingest(roots, rebuild and scope() is None)  # a scoped agent never wipes the shared index
+    result = _ingest(roots, rebuild and scope() is None)  # a scoped agent never wipes the shared index
+    if result.get("busy"):
+        result["note"] = "Another ingest is running. Search already finds the files it has finished."
+    return result
 
 
 def _ensure_indexed(roots: list[Path]) -> None:
-    """Unscoped: index once when empty. Scoped: bring this agent's files up to date once per process."""
+    """Unscoped: index once when empty. Scoped: bring this agent's files up to date once per process.
+    While the zip ingest runs, this skips and search sees the files finished so far."""
     global _scope_indexed
+    _vision_pass()
     if scope() is not None:
         if not _scope_indexed:
-            _ingest(roots)
-            _scope_indexed = True
+            _scope_indexed = not _ingest(roots).get("busy")
         return
-    with _db() as db:
+    with doc_index.opened() as db:
         empty = not db.execute("SELECT 1 FROM files LIMIT 1").fetchone()
     if empty:
         _ingest(roots)
+
+
+def _waiting(paths: list[str] | None = None) -> dict[str, int]:
+    """Pages still waiting for the vision pass, per document path."""
+    with doc_index.opened() as db:
+        rows = db.execute("SELECT path, count(*) FROM vision WHERE status IN ('pending', 'working') GROUP BY path")
+        return {p: n for p, n in rows if paths is None or p in paths}
 
 
 @mcp.tool(
@@ -257,7 +188,8 @@ def local_search(
     top_k: Annotated[int, Field(ge=1, le=10)] = 5,
 ) -> dict:
     """Search the user's indexed documents by keyword, best match first. Each result has the
-    document's title and the section heading the text sits under."""
+    document's title, the section heading the text sits under, and where it is (page, slide,
+    or sheet), so you can cite it."""
     words = re.findall(r"\w+", query)
     if not words:
         return {"results": []}
@@ -265,41 +197,63 @@ def local_search(
     _ensure_indexed(roots)
     match = " OR ".join(f'"{w}"' for w in words)  # quoted, so words like NOT are not operators
     where, args = _in_scope_sql([r.resolve() for r in roots]) if scope() is not None else ("1", [])
-    with _db() as db:
+    with doc_index.opened() as db:
         rows = db.execute(
-            f"SELECT path, title, section, text, bm25(chunks) FROM chunks WHERE chunks MATCH ? AND ({where}) "
-            "ORDER BY bm25(chunks) LIMIT ?",
+            f"SELECT path, title, section, loc, source, text, bm25(chunks) FROM chunks "
+            f"WHERE chunks MATCH ? AND ({where}) ORDER BY bm25(chunks) LIMIT ?",
             (match, *args, top_k),
         ).fetchall()
     lowered = {w.lower() for w in words}
     results = []
-    for p, title, section, t, s in rows:
+    for p, title, section, loc, source, t, s in rows:
         text = snippet(t, lowered)
-        results.append({"path": _shown(Path(p)), "title": title, "section": section_at(t, text, section),
-                        "text": text, "score": round(-s, 3)})  # fmt: skip
-    return {"results": results}
+        hit = {"path": _shown(Path(p)), "title": title, "section": section_at(t, text, section), "loc": loc,
+               "text": text, "score": round(-s, 3)}  # fmt: skip
+        if source == "vision":
+            hit["read_from"] = "page image"
+        results.append(hit)
+    out: dict = {"results": results}
+    if waiting := _waiting_in_scope(roots):
+        out["pages_waiting_for_vision"] = waiting
+        if _vision_pass() is not None:
+            vision.VisionPass.bump(sorted({p for p, *_ in rows}))
+    return out
+
+
+def _waiting_in_scope(roots: list[Path]) -> int:
+    resolved = [str(r.resolve()) for r in roots]
+    return sum(n for p, n in _waiting().items() if any(p == r or p.startswith(r + os.sep) for r in resolved))
 
 
 @mcp.tool(
     annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 )
 def list_documents() -> dict:
-    """List the documents you can search and read, with their sizes. For a table it also gives
-    the row count, the columns, the pages, and the first and last rows, so you can tell which
-    end holds the latest entries."""
+    """List the documents you can search and read, with their sizes. A PDF or deck gives its pages
+    or slides; a table gives the row count, the columns, the pages, and the first and last rows,
+    so you can tell which end holds the latest entries."""
     docs = []
+    waiting = _waiting()
     for root in _roots():
-        for p in _files(root):
+        for p in files_under(root):
             entry = {"path": _shown(p.resolve()), "kb": round(p.stat().st_size / 1024, 1)}
-            if p.suffix.lower() == ".csv" and len(docs) < TABLES_DESCRIBED:
+            kind = p.suffix.lower()
+            if kind == ".csv" and len(docs) < TABLES_DESCRIBED:
                 entry.update(_table_shape(p))
+            elif kind in PAGED_TYPES and len(docs) < 200:
+                try:
+                    entry["pages" if kind == ".pdf" else "slides"] = page_count(p)
+                except Exception:  # noqa: BLE001, a bad file still gets listed
+                    pass
+            if n := waiting.get(str(p.resolve())):
+                entry["pages_waiting_for_vision"] = n
             docs.append(entry)
     return {"documents": docs[:200], "total": len(docs)}
 
 
 def _table_shape(path: Path) -> dict:
     try:
-        text = extract_text(path)
+        text = path.read_text(errors="replace")
     except Exception:  # noqa: BLE001, a bad file still gets listed
         return {}
     rows = csv_rows(text)
@@ -315,28 +269,71 @@ def _table_shape(path: Path) -> dict:
     }
 
 
+def _unit_text(target: Path, unit: Unit) -> tuple[str, str | None]:
+    """A unit's text, with what the vision pass read when the unit is a picture."""
+    if not unit.visual:
+        return unit.text, None
+    vp = _vision_pass()
+    seen = vp.read_now(str(target), unit.loc) if vp is not None else None
+    if seen:
+        return (unit.text + "\n" + seen).strip(), "page image"
+    note = NO_TEXT if vp is None or vp.refused else "This page is a picture, and the vision pass could not read it yet."
+    return unit.text, note
+
+
 @mcp.tool(
     annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 )
 def read_document(
     path: Annotated[str, Field(min_length=1, description="The document, as list_documents names it")],
-    page: Annotated[int, Field(ge=1, description="Which page of text, for long documents")] = 1,
+    page: Annotated[int, Field(ge=1, description="The page of a PDF, the slide of a deck, or the page of "
+                                                 "text for other long documents")] = 1,  # fmt: skip
+    sheet: Annotated[str | None, Field(description="The sheet of a spreadsheet; the first if empty")] = None,
 ) -> dict:
-    """Read a document's text a page at a time, in file order. Use it for short files, to count or
-    compare rows, and for the latest or earliest entries of a table: list_documents shows which
-    end is newest, so read page 1 or the last page instead of searching for dates."""
+    """Read a document a page at a time. For a PDF or a deck, page is the real page or slide
+    number, so you can cite it. Use it for short files, to count or compare rows, and for the
+    latest or earliest entries of a table: list_documents shows which end is newest, so read page
+    1 or the last page instead of searching for dates."""
     try:
         target = _find(path)
     except OutsideRoots as e:
         return {"error": str(e)}
     if not target.is_file():
         return {"error": f"no document at {path}"}
-    text = extract_text(target)
-    if target.suffix.lower() == ".csv":
+    kind = target.suffix.lower()
+    if kind in PAGED_TYPES:
+        pages = page_count(target)
+        if page > pages:
+            return {"error": f"{_shown(target)} has {pages} {'pages' if kind == '.pdf' else 'slides'}"}
+        unit = extract_unit(target, page)
+        text, note = _unit_text(target, unit)
+        out = {"path": _shown(target), "loc": unit.loc, "page": page, "pages": pages, "text": text[:READ_CHARS]}
+        if note:
+            out["read_from" if note == "page image" else "note"] = note
+        return out
+    units = extract_units(target)
+    loc = ""
+    if kind == ".xlsx":
+        names = [u.loc.removeprefix("sheet ") for u in units]
+        chosen = next((u for u in units if sheet and u.loc == f"sheet {sheet}"), None if sheet else units[0])
+        if chosen is None:
+            return {"error": f"no sheet {sheet}; the sheets are {', '.join(names)}"}
+        text, loc = chosen.text, chosen.loc
+    elif len(units) == 1 and units[0].visual:  # an image file
+        text, note = _unit_text(target, units[0])
+        return {"path": _shown(target), "page": 1, "pages": 1, "text": text[:READ_CHARS],
+                **({"read_from" if note == "page image" else "note": note} if note else {})}  # fmt: skip
+    else:
+        text = "\n".join(u.text for u in units)
+    if kind == ".csv":
         text = "\n".join(csv_rows(text))
     pages = max(1, -(-len(text) // READ_CHARS))
     start = (page - 1) * READ_CHARS
-    return {"path": _shown(target), "page": page, "pages": pages, "text": text[start : start + READ_CHARS]}
+    out = {"path": _shown(target), "page": page, "pages": pages, "text": text[start : start + READ_CHARS]}
+    if loc:
+        out["loc"] = loc
+        out["sheets"] = names
+    return out
 
 
 def _find(path: str) -> Path:
@@ -346,12 +343,22 @@ def _find(path: str) -> Path:
     target = inside(path, [documents_dir(), *roots] if scoped else roots)
     if not target.exists() and "/" not in path:
         for root in roots:
-            for p in _files(root):
+            for p in files_under(root):
                 if p.name == path:
                     return p.resolve()
     if scoped and not any(target == r or target.is_relative_to(r) for r in roots):
         raise OutsideRoots(f"{path} is outside this agent's documents")
     return target
+
+
+def _lines(target: Path) -> Iterator[tuple[str, str]]:
+    """Every line of a document with its location, as search_document numbers them."""
+    units = extract_units(target)
+    if target.suffix.lower() == ".csv":
+        yield from (("", row) for row in csv_rows("\n".join(u.text for u in units)))
+        return
+    for u in units:
+        yield from ((u.loc, line) for line in u.text.splitlines())
 
 
 @mcp.tool(
@@ -364,16 +371,15 @@ def search_document(
     query: Annotated[str | None, Field(description="Keywords, for context mode")] = None,
     max_matches: Annotated[int, Field(ge=1, le=50)] = 5,
 ) -> dict:
-    """Search inside one document, by regular expression or by keywords."""
+    """Search inside one document, by regular expression or by keywords. Each match says its page,
+    slide, or sheet when the document has them."""
     try:
         target = _find(path)
     except OutsideRoots as e:
         return {"error": str(e)}
     if not target.is_file():
         return {"error": f"no document at {path}"}
-    text = extract_text(target)
-    if target.suffix.lower() == ".csv":
-        text = "\n".join(csv_rows(text))
+    lines = list(_lines(target))
     if mode == "pattern":
         if not pattern:
             return {"error": "pattern mode needs a pattern"}
@@ -381,20 +387,24 @@ def search_document(
             rule = re.compile(pattern, re.I)
         except re.error as e:
             return {"error": f"bad pattern: {e}"}
-        hits = [{"line": n, "text": line.strip()[:SNIPPET_CHARS]}
-                for n, line in enumerate(text.splitlines(), 1) if rule.search(line)]  # fmt: skip
+        hits = [{"line": n, "text": line.strip()[:SNIPPET_CHARS], **({"loc": loc} if loc else {})}
+                for n, (loc, line) in enumerate(lines, 1) if rule.search(line)]  # fmt: skip
         return {"matches": hits[:max_matches], "total": len(hits)}
     words = {w.lower() for w in re.findall(r"\w+", query or "")}
     if not words:
         return {"error": "context mode needs a query"}
+    by_loc: dict[str, list[str]] = {}
+    for loc, line in lines:
+        by_loc.setdefault(loc, []).append(line)
     scored = []
-    for section in chunks(text):
-        found = re.findall(r"\w+", section.lower())
-        if score := sum(found.count(w) for w in words):
-            scored.append((score, section))
+    for loc, unit_lines in by_loc.items():
+        for section in doc_index.chunks("\n".join(unit_lines)):
+            found = re.findall(r"\w+", section.lower())
+            if score := sum(found.count(w) for w in words):
+                scored.append((score, loc, section))
     scored.sort(key=lambda s: -s[0])
-    return {"matches": [{"text": snippet(s, words), "score": n} for n, s in scored[:max_matches]],
-            "total": len(scored)}  # fmt: skip
+    return {"matches": [{"text": snippet(s, words), "score": n, **({"loc": loc} if loc else {})}
+                        for n, loc, s in scored[:max_matches]], "total": len(scored)}  # fmt: skip
 
 
 if __name__ == "__main__":
