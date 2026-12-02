@@ -324,8 +324,8 @@ async def run_bot(
                  **({"prompt_version": RESEARCH_PROMPT_VERSION} if agent.kind == "research" else {}))  # fmt: skip
         if agent.kind == "documents":
             servers, doc_scope = {"docs": TASK_SERVERS["docs"]}, agent.documents
-        elif agent.kind == "research":  # documents plus the web, never the workspace (ADR-055)
-            servers = {"docs": TASK_SERVERS["docs"], "knowledge": TASK_SERVERS["knowledge"]}
+        elif agent.kind == "research":  # documents, the web, and page building (ADR-055, ADR-056)
+            servers = {k: TASK_SERVERS[k] for k in ("docs", "knowledge", "workspace")}
             doc_scope = agent.documents
     ledger = CostLedger.from_providers_config(
         cfg.providers, cfg.path("data_dir") / "cost_ledger.jsonl"
