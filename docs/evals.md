@@ -65,6 +65,8 @@ The steps follow NIST AI 800-2's three stages. In practice the loop goes round m
     - **answer:** a number in the reply within the question's tolerance (counts must match exactly), or the gold's key words, or a plain "not in the documents" for unanswerable questions;
     - **cited:** the gold file named by its title words, plus its page or slide;
     - **retrieved:** the gold file reached any tool call, which separates a search miss from a reading miss.
+    - **web_ok** (Dec 3, ADR-056): the agent picked the right source. A `web` question must call `search` or `fetch_content`; an `unanswerable` or `org_not_web` question must call neither. Other kinds are not counted.
+    - **build** (Dec 3, ADR-056): the one `build` question is scored on the page, not the reply: the newest `index.html` in the workspace must hold all 120 truck ids, sorting and filtering script, and no outside script or style.
   - **Changing a grader after seeing results is a known way to fool yourself.** The rule here: change only how a right answer may be written (never what counts as right), apply the change to every run, and read every verdict it flips. On Dec 2 the Sonnet run showed three such format gaps; the fix flipped six Sonnet verdicts to right and none of Haiku's, and all six were read and are right.
   - The rules read numbers and page numbers written as words, since the agent is told to speak them ("page seven", "fourteen million"). Before that fix, 23 correct citations were scored as misses (Dec 2). A grader bug like this is the most common way an eval lies, so each rule has unit tests in `tests/test_me4_eval.py`.
   - The class benchmark uses the papers' own judge (GPT-4o) for the interruption relevance score, inside our cost ledger (`bench/fdb_judge.py`).
@@ -137,7 +139,7 @@ Each card uses the sections the eval card proposals share.
 
 - **Purpose:** whether the ME4 agent answers questions about a document zip correctly, cites the file and page, and how fast, before the checking day.
 - **Data:**
-  - 51 generated questions over a fictional corpus (seeded, contamination-free), 17 kinds, including unanswerable and web questions;
+  - 55 generated questions over a fictional corpus (seeded, contamination-free), 20 kinds, including unanswerable and web questions, and since Dec 3 two that ask for the web when the documents hold the answer (`org_not_web`), one public fact about a truck model the documents name (`named_public`), and one page to build (`build`);
   - 22 hand-checked questions over four public reports.
   - Gold: answer, tolerance, file, and page, slide, or sheet.
 - **Method:** each question in its own scripted text session through the real pipeline (tool policy, ledger, filters), with the `me4` agent by default. Live runs need `ME3_LIVE=1`.

@@ -11,7 +11,12 @@ own scripted session (text in, no audio), reads the event log, and scores:
   page or slide too when the gold has one;
 - **retrieved:** each gold file appeared in a tool call or result, so a miss can be told apart
   from a search that never found the file;
-- **time:** first audio and full reply after the question, from the event log's marks.
+- **time:** first audio and full reply after the question, from the event log's marks;
+- **web_ok** (ADR-056): a question that needs the outside world called ``search`` or
+  ``fetch_content``, and one about the organisation (``unanswerable``, ``org_not_web``) called
+  neither. Other kinds are not counted;
+- **build** questions score the page instead of the reply: the newest ``index.html`` in the
+  workspace has every row, sorting and filtering script, and no outside script or style.
 
 The rules are deliberately strict and simple, so a score never needs a judge to be read. An LLM
 judge for answers the rules miss is a later step, and will go through the cost ledger.
@@ -201,14 +206,52 @@ def place_named(ref: dict, text: str) -> bool:
     return True
 
 
+WEB_TOOLS = {"search", "fetch_content"}
+NO_WEB_KINDS = {"unanswerable", "org_not_web"}
+ROW_ID = re.compile(r"\bT-\d{3}\b")  # a truck id in the generated fleet register
+OUTSIDE_CODE = re.compile(r"<script[^>]+src=[\"']?https?:|<link[^>]+href=[\"']?https?:", re.IGNORECASE)
+
+
+def web_ok(q: dict, calls: list[dict]) -> bool | None:
+    """Did the agent pick the right source (ADR-056)? None when the kind does not say."""
+    used = any(c.get("name") in WEB_TOOLS for c in calls)
+    if q["kind"] in NO_WEB_KINDS:
+        return not used
+    if q.get("needs_web") and q["kind"] != "named_public":  # a maker may be known without the web
+        return used
+    return None
+
+
+def page_check(workspace: Path, since: float) -> dict:
+    """The newest index.html written after ``since``: its rows, its script, and outside code."""
+    pages = [p for p in workspace.rglob("index.html") if p.stat().st_mtime >= since] if workspace.is_dir() else []
+    if not pages:
+        return {"path": None, "rows": 0, "script": False, "outside": False}
+    page = max(pages, key=lambda p: p.stat().st_mtime)
+    html = page.read_text(errors="replace")
+    low = html.lower()
+    return {
+        "path": str(page.relative_to(workspace)),
+        "rows": len(set(ROW_ID.findall(html))),
+        "script": "<script" in low and "sort" in low and ("filter" in low or "<select" in low or "<input" in low),
+        "outside": bool(OUTSIDE_CODE.search(html)),
+    }
+
+
+def build_ok(q: dict, page: dict | None) -> bool:
+    return bool(page) and page["rows"] >= (q.get("number") or 1) and page["script"] and not page["outside"]
+
+
 def score(q: dict, rec: dict) -> dict:
     reply = rec.get("reply", "")
-    tools = json.dumps(rec.get("tool_calls", []))
+    calls = rec.get("tool_calls", [])
+    tools = json.dumps(calls)
     refs = q["refs"]
     return {
         "id": q["id"],
         "kind": q["kind"],
-        "answer": answer_ok(q, reply),
+        "answer": build_ok(q, rec.get("page")) if q["kind"] == "build" else answer_ok(q, reply),
+        "web_ok": web_ok(q, calls),
         "cited": all(file_named(r["file"], reply) and place_named(r, reply) for r in refs),
         "cited_file": all(file_named(r["file"], reply) for r in refs),
         "retrieved": all(Path(r["file"]).name in tools for r in refs),
@@ -242,6 +285,11 @@ def plain_se(values: list[float]) -> float:
     return clustered_se(values, [str(i) for i in range(len(values))])
 
 
+def _rate(flags: list[bool | None]) -> float | None:
+    counted = [f for f in flags if f is not None]
+    return round(sum(counted) / len(counted), 3) if counted else None
+
+
 def summary(rows: list[dict]) -> dict:
     def block(rs: list[dict]) -> dict:
         n = len(rs)
@@ -251,6 +299,7 @@ def summary(rows: list[dict]) -> dict:
             "cited": round(sum(r["cited"] for r in rs) / n, 3),
             "cited_file": round(sum(r["cited_file"] for r in rs) / n, 3),
             "retrieved": round(sum(r["retrieved"] for r in rs) / n, 3),
+            "web_ok": _rate([r.get("web_ok") for r in rs]),
             "first_audio_p50_ms": pct([r["first_audio_ms"] for r in rs], 0.5),
             "reply_p50_ms": pct([r["reply_ms"] for r in rs], 0.5),
             "reply_p90_ms": pct([r["reply_ms"] for r in rs], 0.9),
@@ -324,7 +373,7 @@ def eval_agent(folder: str, web: bool, kind: str = "me4") -> tuple[Agent | None,
     docs and the knowledge server, since a document agent cannot leave its documents (ADR-039)."""
     if kind == "me4":
         me4 = AgentStore(EVAL_DIR, load_config("mac").providers).builtins()["me4"]
-        return replace(me4, documents=[folder]), {"docs": TASK_SERVERS["docs"], "knowledge": TASK_SERVERS["knowledge"]}
+        return replace(me4, documents=[folder]), {k: TASK_SERVERS[k] for k in ("docs", "knowledge", "workspace")}
     if web:
         return None, {"docs": TASK_SERVERS["docs"], "knowledge": TASK_SERVERS["knowledge"]}
     agent = Agent(id="me4_eval", name="ME4 eval", kind="documents", model="direct", color="#7ee0a1",
@@ -338,6 +387,7 @@ async def ask_all(cfg, questions: list[dict], folder: str, web: bool, out: Path,
         agent, servers = eval_agent(folder, web or q["needs_web"], kind)
         rec: dict = {"id": q["id"], "question": q["question"]}
         t0 = time.monotonic()
+        started = time.time()
         try:
             r = await run_bot(cfg, input_mode="text", turns=[q["question"]], data_dir=str(EVAL_DIR),
                               handle_sigint=False, servers=servers, agent=agent, reply_timeout_s=90.0)  # fmt: skip
@@ -347,6 +397,8 @@ async def ask_all(cfg, questions: list[dict], folder: str, web: bool, out: Path,
             rec |= {"run_id": r.run_id, "reply": r.spoken_text or r.llm_text, "tool_calls": r.tool_calls,
                     "usd": r.session_usd}  # fmt: skip
             rec["first_audio_ms"], rec["reply_ms"] = timings(r.events_path)
+        if q["kind"] == "build":
+            rec["page"] = page_check(EVAL_DIR / "workspace", started)
         rec["wall_s"] = round(time.monotonic() - t0, 1)
         with out.open("a") as fh:
             fh.write(json.dumps(rec) + "\n")

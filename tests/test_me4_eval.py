@@ -186,7 +186,7 @@ def test_repeated_ids_across_files_are_refused(tmp_path):
 def test_the_eval_runs_the_checking_day_agent_by_default():
     agent, servers = ev.eval_agent("me4_practice", web=False)
     assert agent.id == "me4" and agent.kind == "research" and agent.documents == ["me4_practice"]
-    assert set(servers) == {"docs", "knowledge"}
+    assert set(servers) == {"docs", "knowledge", "workspace"}  # it builds pages too (ADR-056)
     old, old_servers = ev.eval_agent("me4", web=False, kind="documents")
     assert old.kind == "documents" and set(old_servers) == {"docs"}
 
@@ -220,3 +220,47 @@ def test_spoken_forms_a_careful_reply_uses():
     assert ev.words_to_numbers("That is seven. Seven trucks") == [7, 7]  # a full stop still ends a number
     assert ev.NOT_FOUND.search("The documents don't give a dental benefit cap for employees.")
     assert not ev.NOT_FOUND.search("The documents give a cap of five thousand pesos.")
+
+
+# Which source, and pages it builds (ADR-056)
+
+
+def test_the_corpus_asks_about_sources_and_a_page(built):
+    _, _, meta = built
+    kinds = Counter(q["kind"] for q in meta["questions"])
+    assert kinds["org_not_web"] == 2 and kinds["named_public"] == 1 and kinds["build"] == 1
+    build = next(q for q in meta["questions"] if q["kind"] == "build")
+    assert build["number"] == 120 and build["refs"][0]["sheet"] == "trucks"
+    maker = next(q for q in meta["questions"] if q["kind"] == "named_public")
+    assert any(m in maker["answer"] for m in set(corpus.MAKERS.values()))
+
+
+def _q(kind, needs_web=False):
+    return {"id": "x", "kind": kind, "question": "", "answer": "x", "number": 3, "numbers": None,
+            "tolerance": 0.0, "needs_web": needs_web, "refs": []}
+
+
+def test_web_ok_scores_the_source_choice():
+    web = [{"name": "search", "args": {"query": "isuzu forward"}}]
+    docs = [{"name": "query_table", "args": {"sql": "select 1"}}]
+    assert ev.web_ok(_q("org_not_web"), docs) is True and ev.web_ok(_q("org_not_web"), web) is False
+    assert ev.web_ok(_q("unanswerable"), web) is False
+    assert ev.web_ok(_q("web", needs_web=True), web) is True and ev.web_ok(_q("web", needs_web=True), docs) is False
+    assert ev.web_ok(_q("named_public", needs_web=True), docs) is None  # the maker may be known already
+    assert ev.web_ok(_q("lookup"), web) is None
+    assert ev.summary([ev.score(_q("org_not_web"), {"reply": "", "tool_calls": docs})])["all"]["web_ok"] == 1.0
+
+
+def test_page_check_counts_rows_script_and_outside_code(tmp_path):
+    rows = "".join(f"<tr><td>T-{n:03d}</td></tr>" for n in range(1, 4))
+    page = tmp_path / "trucks" / "index.html"
+    page.parent.mkdir()
+    page.write_text(f"<table>{rows}</table><input id=filter><script>function sortBy(){{}}</script>")
+    got = ev.page_check(tmp_path, since=0)
+    assert got == {"path": "trucks/index.html", "rows": 3, "script": True, "outside": False}
+    assert ev.build_ok(_q("build"), got)
+    assert not ev.build_ok({**_q("build"), "number": 4}, got)  # a row missing
+    page.write_text(page.read_text() + '<script src="https://cdn.example/x.js"></script>')
+    assert not ev.build_ok(_q("build"), ev.page_check(tmp_path, since=0))
+    assert ev.page_check(tmp_path, since=page.stat().st_mtime + 10)["path"] is None  # an old page
+    assert ev.score(_q("build"), {"reply": "done", "page": got})["answer"]

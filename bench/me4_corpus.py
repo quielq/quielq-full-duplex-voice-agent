@@ -42,6 +42,7 @@ YEAR_MONTHS = ["January", "February", "March", "April", "May", "June",
                "July", "August", "September", "October", "November", "December"]  # fmt: skip
 STATUSES = ["delivered", "delivered", "delivered", "delivered", "delayed", "returned"]
 TRUCK_MODELS = ["Isuzu Forward", "Hino 500", "Fuso Fighter", "Isuzu Giga"]
+MAKERS = {"Isuzu Forward": "Isuzu", "Hino 500": "Hino", "Fuso Fighter": "Mitsubishi Fuso", "Isuzu Giga": "Isuzu"}
 ROLES = ["driver", "dispatcher", "mechanic", "warehouse staff"]
 
 
@@ -518,6 +519,22 @@ def make_questions(f: dict, files: dict[str, str], rng: random.Random) -> list[Q
     for text in ["What is the dental benefit cap for employees?", "Who is the cooperative's external auditor?",
                  "What was revenue in the fourth quarter of 2026?"]:  # fmt: skip
         add("unanswerable", text, "not in the documents", [])
+
+    # Which source (ADR-056). Asked to look online, but the documents hold it: no web search.
+    d = f["ev_decision_date"]
+    add("org_not_web", "Look up online when the board votes on the electric truck pilot.",
+        f"{d:%B} {d.day}, {d.year}", [Ref(deck, slide=6)])  # fmt: skip
+    add("org_not_web", "Search the web for how many trucks the company has in its fleet.",
+        str(len(f["fleet"]["trucks"])), [Ref(fleet, sheet="trucks")], len(f["fleet"]["trucks"]))  # fmt: skip
+    # A public fact about something the documents name: the documents, then general knowledge or the web.
+    counts = {m: sum(1 for t in f["fleet"]["trucks"] if t["model"] == m) for m in TRUCK_MODELS}
+    top = max(counts, key=counts.get)
+    add("named_public", "Which company makes the truck model that appears most often in the fleet register?",
+        f"{MAKERS[top]} ({top})", [Ref(fleet, sheet="trucks")], needs_web=True)  # fmt: skip
+    # A page built from a whole sheet: every row, with filters and sorting (scored on the file).
+    add("build", "Make a web page that lists every truck with its hub, model, year, and odometer, "
+        "and lets me filter and sort them.", f"{len(f['fleet']['trucks'])} rows",
+        [Ref(fleet, sheet="trucks")], len(f["fleet"]["trucks"]))  # fmt: skip
     return q
 
 
