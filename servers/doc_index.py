@@ -27,8 +27,9 @@ import sqlite3
 import time
 import zipfile
 from collections.abc import Callable, Iterator
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import contextmanager
+from itertools import islice
 from pathlib import Path
 
 from servers import doc_tables
@@ -37,6 +38,7 @@ from servers.documents import DOCUMENT_TYPES, IMAGE_TYPES, Unit, extract_units
 
 SCHEMA_VERSION = "3"  # 2: locations, sources, the vision queue (ADR-052); 3: the file hash on vision rows
 CHUNK_CHARS = 1600
+IN_FLIGHT_PER_PROC = 2  # parsed files waiting for the writer, per parse process
 OVERLAP_CHARS = 200
 HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
 PARSE_PROCESSES = 3
@@ -164,7 +166,10 @@ def forget(db: sqlite3.Connection, key: str) -> None:
 def write_file(db: sqlite3.Connection, path: Path, units: list[Unit] | None) -> None:
     """Replace one file's chunks and vision rows. ``None`` records a file that could not be read."""
     key, stat = str(path), path.stat()
-    forget(db, key)
+    # Only a file indexed before has chunks to drop. The chunks table cannot index its path, so a
+    # delete scans the whole index: 12 s a file at 3 GB, which made a 1 GB zip take 49 min (Dec 2).
+    if db.execute("SELECT 1 FROM files WHERE path = ?", (key,)).fetchone():
+        forget(db, key)
     if units is None:
         db.execute("INSERT INTO files VALUES (?, ?, ?, 'failed')", (key, stat.st_mtime, stat.st_size))
         return
@@ -311,9 +316,16 @@ def _fast_pass(roots: list[Path], rebuild: bool, procs: int, on_file) -> dict:
         if procs > 1 and len(todo) > 2:
             ctx = multiprocessing.get_context("spawn")  # never fork a process that runs threads
             with ProcessPoolExecutor(procs, mp_context=ctx) as pool:
-                futures = [pool.submit(parse, str(p)) for p in todo]
-                for fut in as_completed(futures):
-                    finished(db, *fut.result())
+                # A bounded window: parsers outrun the one writer, so submitting every file at once
+                # kept every parsed file in memory (9 GB on a 1 GB zip, Dec 2). Each result is
+                # dropped once written, in queue order as far as the window allows.
+                pending = iter(todo)
+                running = {pool.submit(parse, str(p)) for p in islice(pending, procs * IN_FLIGHT_PER_PROC)}
+                while running:
+                    ready, running = wait(running, return_when=FIRST_COMPLETED)
+                    for fut in ready:
+                        finished(db, *fut.result())
+                    running |= {pool.submit(parse, str(p)) for p in islice(pending, len(ready))}
         else:
             for p in todo:
                 finished(db, *parse(str(p)))

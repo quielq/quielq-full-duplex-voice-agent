@@ -18,7 +18,7 @@ On the day, the agent answers questions about a zip of documents, sometimes with
    uv run python -m servers.doc_index --zip ~/me4.zip --name me4
    ```
 
-   It refuses paths that leave the folder, skips hidden files and `__MACOSX`, and stops past 4 GB unpacked. Every table (CSV, sheet, Word or slide table) also goes into `data/doc_tables.db` for `query_table`.
+   On the Mac a 1 GB test corpus (6,192 files, a 2.7 million row CSV) takes about 73 s; expect two to three times that on the Pi. Search works from the first file, cheapest files first. It refuses paths that leave the folder, skips hidden files and `__MACOSX`, and stops past 4 GB unpacked. Every table (CSV, sheet, Word or slide table) also goes into `data/doc_tables.db` for `query_table`.
 
 3. Start the bot with the ME4 agent. Questions can start straight away.
 
