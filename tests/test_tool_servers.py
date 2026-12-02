@@ -684,3 +684,28 @@ def test_search_drops_question_words_but_never_everything():
     assert doc_index.match_query("what is it") == '"what" OR "is" OR "it"'  # only stop words: keep them
     assert doc_index.match_query('NOT "a" OR (problem') == '"NOT" OR "problem"'  # operators stay quoted words
     assert doc_index.match_query("?!") is None
+
+
+def test_check_page_finds_what_a_reader_would_hit(data):
+    """check_page (ADR-056): a built page is checked before it is called done."""
+    site = data / "workspace" / "trucks"
+    site.mkdir(parents=True)
+    (site / "style.css").write_text("body{}")
+    good = ('<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Trucks</title>'
+            '<link rel="stylesheet" href="style.css"></head><body><table><tr><td>T-001<td>Cebu</table>'
+            '<img src="https://img.example/f.jpg" alt="Isuzu Forward"><a href="#top">top</a>'
+            '<script>function sortBy(){}</script></body></html>')  # fmt: skip
+    (site / "index.html").write_text(good)
+    got = workspace.check_page("trucks/index.html")
+    assert got["ok"] and got["problems"] == [] and got["image_sites"] == ["img.example"] and got["scripts"] == 1
+    bad = ('<html><head></head><body><div><section>\n<img src="truck.jpg">\n'
+           '<script src="https://cdn.example/lib.js"></script><a href="about.html">about</a>'
+           '<a href="../../secret.txt">x</a></span></body></html>')  # fmt: skip
+    (site / "index.html").write_text(bad)
+    problems = " | ".join(workspace.check_page("trucks/index.html")["problems"])
+    assert "truck.jpg, which does not exist" in problems and "about.html, which does not exist" in problems
+    assert "loads from cdn.example" in problems and "outside the workspace" in problems
+    assert "</span>" in problems and "<div> on line 1 is never closed" in problems
+    assert "no alt text" in problems and "no <title>" in problems and "viewport" in problems
+    assert "outside" in workspace.check_page("../documents/x.html")["error"]
+    assert "HTML files only" in workspace.check_page("trucks/style.css")["error"]

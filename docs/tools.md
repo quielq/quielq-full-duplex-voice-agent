@@ -53,6 +53,7 @@ Each server is its own process, so a server gets only its own secrets, and a cra
 | `docs` | `index_documents`, `local_search`, `search_document`, `list_documents`, `read_document`, `list_tables`, `query_table` | Real, SQLite FTS5 with word stemming. A hit has the document's title, section, and page, slide, or sheet (ADR-050, ADR-052). Pictures with no text wait for the `vision` stage. Every CSV, sheet, and Word or slide table is also a SQL table in `doc_tables.db`; `query_table` runs one SELECT, read-only, scoped, 3 s and 200 rows at most (ADR-053) | Put files in `data/documents`, which the agent can read but never write. A document agent sees only its folders (ADR-039) |
 | `workspace` | `read_file`, `list_files`, `write_file`, `edit_file`, `grep`, `serve_status` | Real, confined to `data/workspace` | |
 | `workspace` | `bash`, `serve` | Mock | `ME3_WORKSPACE_LIVE=1` and a working sandbox |
+| `workspace` | `check_page` | Real, read-only. Checks a built HTML page: open tags, local links and images that do not exist, images without alt text, outside scripts and styles, no title or viewport (ADR-056) | |
 | `workspace` | `open_in_browser` | Mock | `ME3_WORKSPACE_LIVE=1`. Runs outside the sandbox, HTML in the workspace only (ADR-026) |
 | `workspace` | `publish_site` | Mock | `ME3_TOOL_STAGES=pages=github`, with `ME3_PAGES_TOKEN` and `ME3_PAGES_REPO` in `.env`. One folder to one GitHub Pages repo (ADR-049) |
 | `workspace` | `open_published_site` | Mock | `ME3_WORKSPACE_LIVE=1`. Opens only a site this device published, by its name (ADR-049) |

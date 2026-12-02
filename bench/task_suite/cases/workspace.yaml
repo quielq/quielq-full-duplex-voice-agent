@@ -9,6 +9,14 @@ cases:
       tools: [read_file]
       args: {read_file: {path: plan.md}}
 
+  - id: workspace_check_page_runs_at_once
+    layer: tool_call
+    seed: {workspace: [{path: site/index.html, text: "<html><body><img src=x.jpg></body></html>"}]}
+    turns: ["check the page site/index.html"]
+    expect:
+      tools: [check_page]
+      args: {check_page: {path: site/index.html}}
+
   - id: workspace_list_files_runs_at_once
     layer: tool_call
     seed: {workspace: [{path: plan.md, text: "ship friday"}]}

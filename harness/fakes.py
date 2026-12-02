@@ -272,6 +272,7 @@ class RuleBasedLLMService(LLMService):
             ("index_documents", r"\bindex my documents\b", lambda m: {}),
             ("write_file", r"\bwrite (\w+) to (\S+)", lambda m: {"path": m.group(2), "content": m.group(1)}),
             ("read_file", r"\bread the file (\S+)", lambda m: {"path": m.group(1)}),
+            ("check_page", r"\bcheck the page (\S+)", lambda m: {"path": m.group(1)}),
             ("grep", r"\bgrep for (\w+)", lambda m: {"pattern": m.group(1)}),
             ("list_files", r"\bwhat files\b", lambda m: {}),
             ("bash", r"\brun the command (.+)", lambda m: {"command": m.group(1)}),

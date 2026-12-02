@@ -94,7 +94,8 @@ from harness.ui import UiServer, UiState
 # v3 (Nov 7, 2026): publish a finished site with publish_site, never bash (ADR-049).
 # v4 (Nov 16, 2026): sections, the owner and their name, research, documents, and a build
 #     procedure that ends in publish and open (ADR-050).
-PROMPT_VERSION = "v4"
+# v5 (Dec 3, 2026): check a built page with check_page instead of reading it back (ADR-056).
+PROMPT_VERSION = "v5"
 
 
 def system_prompt(owner: Owner) -> str:
@@ -145,7 +146,7 @@ You build websites, pages and small scripts by voice. When asked to make one:
 2. Gather the content first, from search or the documents, and save the facts to notes.md in the project folder. Later steps use that file, not memory.
 3. Give the project its own folder and a short plan.md: the pages, the sections and the look.
 4. Write index.html so it works by itself: its own styles, no outside scripts, fonts or images, a layout that fits a phone, and real text from notes.md, never placeholder text. Keep each file under about 300 lines and append for longer.
-5. Check the result with read_file: the file is whole, and every link points to a file that exists. Fix what is wrong before you say it is done.
+5. Call check_page on each page and fix every problem it lists, then call it again. Only then say it is done.
 6. Say it is done in one sentence and offer to open or publish it.
 To change something you built, read the file first, then use edit_file on the part that changes.
 </building>

@@ -25,8 +25,10 @@ import subprocess
 import sys
 import time
 import uuid
+from html.parser import HTMLParser
 from pathlib import Path, PurePath
 from typing import Annotated, Literal
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from fastmcp import FastMCP
@@ -432,6 +434,109 @@ def send_file(path: Annotated[str, Field(min_length=1, description="File path, r
     copy = outbox / f"{uuid.uuid4().hex[:8]}-{source.name}"
     shutil.copyfile(source, copy)
     return {"mock": True, "sent": False, "saved_as": copy.name, "note": "Saved to the outbox. Nothing left this machine."}
+
+
+VOID_TAGS = frozenset("area base br col embed hr img input link meta source track wbr".split())
+PAGE_PROBLEMS_SHOWN = 12
+SELF_CLOSING = frozenset("p li td th tr option html body head".split())  # HTML closes these itself
+
+
+class _PageScan(HTMLParser):
+    """One pass over a page: its open tags, local and outside references, and images."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack: list[tuple[str, int]] = []
+        self.problems: list[str] = []
+        self.refs: list[tuple[str, str, int]] = []  # (kind, address, line)
+        self.images = self.images_without_alt = self.scripts = 0
+        self.title = self.viewport = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        line = self.getpos()[0]
+        if tag not in VOID_TAGS:
+            self.stack.append((tag, line))
+        if tag == "img":
+            self.images += 1
+            self.images_without_alt += not (a.get("alt") or "").strip()
+            self.refs.append(("image", a.get("src") or "", line))
+        elif tag == "script":
+            self.scripts += 1
+            if a.get("src"):
+                self.refs.append(("script", a["src"], line))
+        elif tag == "link" and a.get("href"):
+            self.refs.append(("style" if "stylesheet" in (a.get("rel") or "") else "link", a["href"], line))
+        elif tag == "a" and a.get("href"):
+            self.refs.append(("link", a["href"], line))
+        elif tag == "title":
+            self.title = True
+        elif tag == "meta" and a.get("name") == "viewport":
+            self.viewport = True
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in VOID_TAGS and self.stack and self.stack[-1][0] == tag:
+            self.stack.pop()
+
+    def handle_endtag(self, tag):
+        if tag in VOID_TAGS:
+            return
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                for open_tag, line in self.stack[i + 1 :]:
+                    if open_tag not in SELF_CLOSING:
+                        self.problems.append(f"<{open_tag}> on line {line} is never closed")
+                del self.stack[i:]
+                return
+        self.problems.append(f"</{tag}> on line {self.getpos()[0]} closes nothing")
+
+
+@mcp.tool(
+    annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+)
+def check_page(
+    path: Annotated[str, Field(min_length=1, description="HTML file, relative to the workspace")],
+) -> dict:
+    """Check a page you built before calling it done: tags left open, links and images to files that do not exist, images without alt text, and scripts or styles from other sites."""
+    try:
+        target = inside(path, [workspace_dir()])
+    except OutsideRoots as e:
+        return {"error": str(e)}
+    if target.suffix.lower() not in BROWSER_FILES:
+        return {"error": "check_page reads HTML files only"}
+    if not target.is_file():
+        return {"error": f"no file at {path}"}
+    scan = _PageScan()
+    scan.feed(target.read_text(errors="replace"))
+    scan.close()
+    problems = list(scan.problems)
+    problems += [f"<{t}> on line {line} is never closed" for t, line in scan.stack if t not in SELF_CLOSING]
+    outside = []
+    for kind, ref, line in scan.refs:
+        parts = urlsplit(ref)
+        if parts.scheme in ("http", "https") or ref.startswith("//"):
+            if kind in ("script", "style"):
+                problems.append(f"the {kind} on line {line} loads from {parts.hostname}: put it in the page")
+            elif kind == "image":
+                outside.append(parts.hostname)
+            continue
+        if parts.scheme or not parts.path or ref.startswith("#"):
+            continue  # mailto:, data:, javascript:, or a place on this page
+        local = (target.parent / unquote(parts.path)).resolve()
+        if not local.is_relative_to(workspace_dir().resolve()):
+            problems.append(f"the {kind} on line {line} points outside the workspace: {ref}")
+        elif not local.exists():
+            problems.append(f"the {kind} on line {line} points to {ref}, which does not exist")
+    if scan.images_without_alt:
+        problems.append(f"{scan.images_without_alt} of {scan.images} images have no alt text")
+    if not scan.title:
+        problems.append("the page has no <title>")
+    if not scan.viewport:
+        problems.append('no <meta name="viewport">, so it will not fit a phone')
+    return {"path": path, "ok": not problems, "problems": problems[:PAGE_PROBLEMS_SHOWN],
+            "more_problems": max(0, len(problems) - PAGE_PROBLEMS_SHOWN), "scripts": scan.scripts,
+            "images": scan.images, "image_sites": sorted({h for h in outside if h})[:5]}  # fmt: skip
 
 
 @mcp.tool(

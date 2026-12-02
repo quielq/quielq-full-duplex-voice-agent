@@ -25,7 +25,7 @@ def test_the_owner_file_is_small_and_public():
 
 def test_the_prompt_names_the_owner_and_the_mishearings():
     owner = load_owner()
-    assert PROMPT_VERSION == "v4"
+    assert PROMPT_VERSION == "v5"
     assert f"You belong to {owner.name}" in SYSTEM_PROMPT
     assert f'said "{owner.said_as}"' in SYSTEM_PROMPT
     assert all(m in SYSTEM_PROMPT for m in owner.misheard)
