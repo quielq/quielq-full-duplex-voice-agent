@@ -190,3 +190,8 @@ def test_the_eval_runs_the_checking_day_agent_by_default():
     old, old_servers = ev.eval_agent("me4", web=False, kind="documents")
     assert old.kind == "documents" and set(old_servers) == {"docs"}
 
+
+def test_a_spoken_page_and_a_split_amount_count():
+    assert ev.place_named({"page": 7}, "per the World Bank update, page seven, growth was")
+    assert ev.place_named({"slide": 4}, "on slide 4") and not ev.place_named({"page": 7}, "page seventy")
+    assert 14_182_000 in ev.numbers_in("revenue was 14 million 182 thousand pesos")

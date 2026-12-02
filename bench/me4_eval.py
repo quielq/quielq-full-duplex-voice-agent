@@ -116,6 +116,11 @@ def numbers_in(text: str) -> list[float]:
             continue
         scale = {"k": 1e3, "m": 1e6, "b": 1e9}.get(unit, UNITS.get(unit, 1))
         found.append(value * scale)
+    # "14 million 182 thousand", as a spoken reply writes it: the parts and their sum.
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(billion|million)\s*(?:and\s*)?(\d+(?:\.\d+)?)\s*(million|thousand)", text, re.IGNORECASE):
+        big, small = UNITS[m.group(2).lower()], UNITS[m.group(4).lower()]
+        if small < big:
+            found.append(float(m.group(1)) * big + float(m.group(3)) * small)
     return found + words_to_numbers(text)
 
 
@@ -166,12 +171,19 @@ def file_named(path: str, text: str) -> bool:
     return bool(words) and all(re.search(rf"\b{w}", low) for w in words)
 
 
+def _numbered(low: str, word: str, n: int) -> bool:
+    """"page 7" or "page seven", as the prompt asks for spoken numbers."""
+    if re.search(rf"\b{word}\s*{n}\b", low):
+        return True
+    return any(n in words_to_numbers(m.group(1)) for m in re.finditer(rf"\b{word}\s+([a-z][a-z -]*)", low))
+
+
 def place_named(ref: dict, text: str) -> bool:
     low = text.lower()
     if ref.get("page"):
-        return bool(re.search(rf"\b(page|p\.)\s*{ref['page']}\b", low))
+        return _numbered(low, r"(?:page|p\.)", int(ref["page"]))
     if ref.get("slide"):
-        return bool(re.search(rf"\bslide\s*{ref['slide']}\b", low))
+        return _numbered(low, "slide", int(ref["slide"]))
     if ref.get("sheet"):
         return ref["sheet"].lower() in low
     return True
