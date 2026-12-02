@@ -638,3 +638,12 @@ def test_an_index_from_before_stemming_is_rebuilt(data):
     db.commit()
     db.close()
     assert docs.local_search("renewals")["results"][0]["title"] == "A"
+
+
+def test_search_drops_question_words_but_never_everything():
+    from servers import doc_index
+
+    assert doc_index.match_query("What is the fiscal deficit in 2025?") == '"fiscal" OR "deficit" OR "2025"'
+    assert doc_index.match_query("what is it") == '"what" OR "is" OR "it"'  # only stop words: keep them
+    assert doc_index.match_query('NOT "a" OR (problem') == '"NOT" OR "problem"'  # operators stay quoted words
+    assert doc_index.match_query("?!") is None

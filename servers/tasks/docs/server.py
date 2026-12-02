@@ -182,7 +182,7 @@ def local_search(
         return {"results": []}
     roots = _roots()
     _ensure_indexed(roots)
-    match = " OR ".join(f'"{w}"' for w in words)  # quoted, so words like NOT are not operators
+    match = doc_index.match_query(query)
     where, args = _in_scope_sql([r.resolve() for r in roots]) if scope() is not None else ("1", [])
     with doc_index.opened() as db:
         rows = db.execute(

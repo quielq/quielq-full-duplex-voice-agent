@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -59,8 +58,7 @@ def has_gold(q: dict) -> bool:
 
 def bm25(db, question: str, root: Path, n: int = CANDIDATES) -> list[tuple[str, str, str]]:
     """(path, loc, text) for the top n chunks under root, ranked as local_search ranks them."""
-    words = re.findall(r"\w+", question)
-    match = " OR ".join(f'"{w}"' for w in words)
+    match = doc_index.match_query(question)
     r = str(root.resolve())
     return db.execute(
         "SELECT path, loc, text FROM chunks WHERE chunks MATCH ? AND (path = ? OR substr(path, 1, ?) = ?) "
