@@ -1,6 +1,6 @@
 # ADR-056: The ME4 agent builds pages and picks its source by what a fact is about
 
-Status: accepted. Quiel approved the plan on Dec 3, 2026. Built and tested on fakes. Not yet run live. It revisits one rejected alternative of ADR-055.
+Status: accepted. Quiel approved the plan on Dec 3, 2026. Built and tested on fakes, and run live on Dec 3 (see Live run). It revisits one rejected alternative of ADR-055. ADR-057 (Dec 3) adds `bash` and `serve` for pages that need a server.
 
 ## Context
 
