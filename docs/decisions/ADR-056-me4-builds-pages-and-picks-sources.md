@@ -62,6 +62,16 @@ It names the sites outside images come from, but does not count them as problems
 
 The prompt says to use only image links `search` returned, with alt text, and never to make one up. The page links to the images where they are hosted; nothing is downloaded into the workspace.
 
+## Live run (Dec 3, 2026)
+
+Haiku 5.5, prompt r3, Tavily search, all 77 questions (run `20261203-090406-anthropic`, $0.055 for the model and $0.032 for four Tavily searches).
+
+- **Answers:** 75 of 77, with 61 cited. Paired against the r2 run with Tavily (Dec 2) on the same 73 questions: answers -1.4 points (95 percent interval -6.0 to +3.3), citations +5.5 points (-2.8 to +13.8). Neither is significant. The run costs about 25 percent more per question, from the larger prompt and tool list.
+- **Source choice:** `web_ok` 7 of 7. The org questions and the unanswerable ones never called the web; the web questions did. On the truck maker question it answered from the fleet register (the maker is in the model name) and offered the web rather than calling it.
+- **Building:** the fleet page took 42 s and one `query_table` call for all 120 rows. It split the page into `index.html`, `style.css`, `data.js`, and `app.js`, all local, and `check_page` passed it on the first try. The eval's page grader read only `index.html` and scored 0 rows, so it now reads the local scripts and styles a page loads from its own folder, and the page scores right.
+- **Misses:** a vacation days question where the agent searched "vacation leave entitlement" instead of the question's words, and all five hits came from two pages of the 1905 Philippine Commission report, so it answered from that. `local_search` now keeps one hit per page (ADR-054). The second miss is a scanned report title the agent did not confirm before answering, as on earlier runs.
+- **Not tested:** pictures from `search` with images, opening and publishing (mocks in the eval), and the Pi.
+
 ## Alternatives
 
 - **Send build requests to the generalist.** It works today, but the generalist sees every sample document and has a long prompt about timers and lights (the reasons ADR-055 made `me4`). Rejected.
