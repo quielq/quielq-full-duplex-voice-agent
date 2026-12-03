@@ -31,6 +31,18 @@ What was missing for a served page: the agent had no way to know which port a jo
 4. **Prompt r4.** A static page first, with its data in a local script file, so it opens from disk. A server only when the page truly needs one, such as an API or live queries: written in the project folder, started with `serve` (never `bash` with `&`), listening on 127.0.0.1 at `$PORT`, checked with `serve_status`, and offered with `open_served_page`. `bash` for short checks. Never ask the user to run a command or start a server.
 5. **Eval.** One more generated question (`serve_build`): a page to look up any of the 20,000 shipments by ID. It is scored on the calls: a server file written, `serve` started with a command that uses `$PORT`, and no reply telling the user to run something. Question ids before it are unchanged.
 
+## First manual run (Dec 3, 2026)
+
+Run `20261203-100656-941bbf`, live mic, `ME3_WORKSPACE_LIVE=1`. The agent started `shipments_server.py` with `serve` after a spoken yes, and `serve` reported it running on port 55281. Quiel then said yes to `open_served_page` three times, and each time it failed with "no running service".
+
+- **Cause:** the server had been written before `$DOCUMENTS` existed and guessed the CSV's path. It died on `FileNotFoundError` a little after the quarter second that `serve` waited, so `serve` called a dead job running. `open_served_page` then refused correctly, but its error did not say why, so the model asked Quiel to say yes again instead of reading the log.
+- **Fix:**
+  - `serve` now waits up to 4 s, until the job listens on its port (checked by owner, as `open_served_page` does) or stops.
+  - A stopped job comes back with `running: false`, the end of its log, and a note not to offer to open it.
+  - A job that runs but does not listen comes back with `listening: false` and its log.
+  - `open_served_page` on a stopped job returns the log and says not to ask for another yes.
+- **Test:** a live Mac sandbox test starts a server that dies on a missing file and checks that both tools return the `FileNotFoundError` and that nothing opens.
+
 ## Alternatives
 
 - **Keep `me4` without commands (ADR-056).** Rejected by Quiel: the agent then hands its user a terminal chore, which a hands-free agent should not do.
