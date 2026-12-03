@@ -64,6 +64,25 @@ def match_query(query: str) -> str | None:
     return " OR ".join(f'"{w}"' for w in topic) or None
 
 
+SEARCH_POOL = 4  # local_search reads this many times top_k candidates before keeping one per place
+
+
+def one_per_place(rows, path_loc, k: int | None = None) -> list:
+    """Rows in order, keeping the first for each page, slide, or sheet of a file, so one page
+    split into several chunks does not fill every slot. Rows with no place are all kept."""
+    seen, out = set(), []
+    for row in rows:
+        path, loc = path_loc(row)
+        if loc:
+            if (path, loc) in seen:
+                continue
+            seen.add((path, loc))
+        out.append(row)
+        if k is not None and len(out) == k:
+            break
+    return out
+
+
 def index_path() -> Path:
     return data_dir() / "docs_index.db"
 

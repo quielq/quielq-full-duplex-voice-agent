@@ -188,8 +188,9 @@ def local_search(
         rows = db.execute(
             f"SELECT path, title, section, loc, source, text, bm25(chunks) FROM chunks "
             f"WHERE chunks MATCH ? AND ({where}) ORDER BY bm25(chunks) LIMIT ?",
-            (match, *args, top_k),
+            (match, *args, top_k * doc_index.SEARCH_POOL),
         ).fetchall()
+    rows = doc_index.one_per_place(rows, lambda r: (r[0], r[3]), top_k)
     lowered = {w.lower() for w in words}
     results = []
     for p, title, section, loc, source, t, s in rows:

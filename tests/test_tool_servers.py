@@ -686,6 +686,14 @@ def test_search_drops_question_words_but_never_everything():
     assert doc_index.match_query("?!") is None
 
 
+def test_one_per_place_keeps_the_first_hit_on_each_page():
+    from servers import doc_index
+
+    rows = [("a.pdf", "page 2"), ("a.pdf", "page 2"), ("a.pdf", "page 3"), ("b.md", ""), ("b.md", ""), ("a.pdf", "page 2")]
+    assert doc_index.one_per_place(rows, lambda r: r) == [("a.pdf", "page 2"), ("a.pdf", "page 3"), ("b.md", ""), ("b.md", "")]
+    assert doc_index.one_per_place(rows, lambda r: r, 2) == [("a.pdf", "page 2"), ("a.pdf", "page 3")]
+
+
 def test_check_page_finds_what_a_reader_would_hit(data):
     """check_page (ADR-056): a built page is checked before it is called done."""
     site = data / "workspace" / "trucks"

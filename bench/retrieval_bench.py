@@ -60,11 +60,12 @@ def bm25(db, question: str, root: Path, n: int = CANDIDATES) -> list[tuple[str, 
     """(path, loc, text) for the top n chunks under root, ranked as local_search ranks them."""
     match = doc_index.match_query(question)
     r = str(root.resolve())
-    return db.execute(
+    rows = db.execute(
         "SELECT path, loc, text FROM chunks WHERE chunks MATCH ? AND (path = ? OR substr(path, 1, ?) = ?) "
         "ORDER BY bm25(chunks) LIMIT ?",
-        (match, r, len(r) + 1, r + os.sep, n),
+        (match, r, len(r) + 1, r + os.sep, n * doc_index.SEARCH_POOL),
     ).fetchall()
+    return doc_index.one_per_place(rows, lambda h: (h[0], h[1]), n)
 
 
 def hit_ranks(q: dict, hits: list[tuple[str, str, str]], root: Path) -> tuple[int | None, int | None]:
