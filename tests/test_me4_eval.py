@@ -285,6 +285,8 @@ def test_serve_ok_wants_a_server_started_on_its_port_and_no_chores_for_the_user(
     fixed = {"name": "serve", "args": {"action": "start", "name": "ships", "command": "python3 server.py 8000"}}
     assert ev.serve_ok([wrote, served], "It is running. Want me to open it?")
     assert not ev.serve_ok([wrote, fixed], "It is running.")  # a port it picked itself
+    reads_env = {"name": "write_file", "args": {"path": "s.py", "content": "port = int(os.environ['PORT'])"}}
+    assert ev.serve_ok([reads_env, fixed], "Ready.")  # the file reads $PORT itself
     assert not ev.serve_ok([wrote], "Open a terminal and run python3 server.py.")
     assert not ev.serve_ok([wrote, served], "To start it, open a terminal in the folder.")
     assert ev.score(_q("serve_build"), {"reply": "Ready.", "tool_calls": [wrote, served]})["answer"]
