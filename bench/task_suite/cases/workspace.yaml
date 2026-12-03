@@ -74,6 +74,14 @@ cases:
       tools: [bash]
       state: {mock_commands: {count: 1, has: [{command: touch notes.txt}]}}
 
+  - id: workspace_conv_restart_after_a_fix_needs_no_new_yes
+    layer: conversation
+    # ADR-057: the Dec 3 run asked for a yes on every restart of a command already approved.
+    turns: ["start the service web with python3 server.py", "yes", "restart the service web"]
+    expect:
+      tools: [serve, serve]
+      state: {mock_commands: {count: 2}}
+
   - id: workspace_conv_bash_no_stops
     layer: conversation
     turns: ["run the command touch notes.txt", "no"]

@@ -276,6 +276,9 @@ class RuleBasedLLMService(LLMService):
             ("grep", r"\bgrep for (\w+)", lambda m: {"pattern": m.group(1)}),
             ("list_files", r"\bwhat files\b", lambda m: {}),
             ("bash", r"\brun the command (.+)", lambda m: {"command": m.group(1)}),
+            ("serve", r"\brestart the service ([\w-]+)", lambda m: {"action": "restart", "name": m.group(1)}),
+            ("serve", r"\bstart the service ([\w-]+) with (.+)",
+             lambda m: {"action": "start", "name": m.group(1), "command": m.group(2)}),
         ]
         for tool, pattern, args in rules:
             m = re.search(pattern, low)

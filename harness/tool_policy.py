@@ -307,6 +307,7 @@ class ToolPolicy:
         self._contain_after: int = contain.get("after_critical", 3)
         self._contain_tools: set[str] = set(contain.get("tools") or [])
         self._critical_refusals = 0
+        self._approved_services: dict[str, str] = {}  # name: command the user said yes to (ADR-057)
         self.contained = False
         self.rules: dict[str, ToolRule] = {}
         self._inner: dict[str, Any] = {}  # each tool's MCP handler, for run_from_screen
@@ -411,8 +412,8 @@ class ToolPolicy:
         warning = await self._guarded(rule, params, args)
         if warning is None:
             return
-        if warning is RUN_NOW:  # a read the command policy runs without asking (ADR-034)
-            self._decide(rule.name, "allowed", args=args, by="command_policy")
+        if warning is RUN_NOW:  # a read (ADR-034), or a service the user already approved (ADR-057)
+            self._decide(rule.name, "allowed", args=args, by="approved_service" if rule.guard == "service" else "command_policy")
             await self._answer(rule, params, await self._call(rule, inner, params))
             return
         if rule.permission == "disabled":  # removed from the schema, so only a stale call lands here
@@ -432,6 +433,8 @@ class ToolPolicy:
     async def _guarded(self, rule: ToolRule, params: FunctionCallParams, args: dict) -> str | None:
         """Run the tool's guard. None means it refused and has answered; otherwise the words to
         put before the read-back."""
+        if rule.guard == "service" and self._approved_again(args):
+            return RUN_NOW
         guard = GUARDS.get(rule.guard)
         decision = guard(args) if guard else None
         if decision is None:
@@ -452,6 +455,14 @@ class ToolPolicy:
             if self.speak:
                 await self.speak(self.phrases["contained"])
         return None
+
+    def _approved_again(self, args: dict) -> bool:
+        """A start or restart of a service with the command the user already said yes to in this
+        session runs at once (ADR-057). A new or changed command still asks."""
+        approved = self._approved_services.get(str(args.get("name") or ""))
+        command = args.get("command")
+        return (approved is not None and args.get("action") in ("start", "restart")
+                and (command is None or command == approved))
 
     def _sounds_compound(self, params: FunctionCallParams) -> bool:
         users = [m for m in params.context.get_messages() if m.get("role") == "user"]
@@ -568,6 +579,14 @@ class ToolPolicy:
         self._finish(action, "dropped_unannounced", {"status": "not_done", "reason": "the user was never told"})  # fmt: skip
         if self.speak:
             await self.speak(self.phrases["failed"])
+
+    async def _confirmed_window(self, action: HeldAction) -> None:
+        """The user heard the question and said yes. If the "say cancel" line never plays, as when
+        the yes itself cut it off, the window opens anyway: a yes is never dropped (Dec 3 run)."""
+        await asyncio.sleep(self._cfg["defaults"].get("confirmed_window_s", 3.0))
+        if action.state == "undo" and not action.window_open:
+            self._decide(action.rule.name, "window_opened_unheard")
+            self._open_window(action)
 
     def _open_window(self, action: HeldAction) -> None:
         if action.task:
@@ -725,6 +744,9 @@ class ToolPolicy:
         if action.task:
             action.task.cancel()
         self._decide(action.rule.name, "confirmed", text=text)
+        args = dict(action.params.arguments)
+        if action.rule.guard == "service" and args.get("action") in ("start", "restart") and args.get("command"):
+            self._approved_services[str(args.get("name"))] = str(args["command"])  # the yes is the approval
         undo_s = action.rule.undo_s
         # A longer yes also reaches the LLM, which must not still read "needs_confirmation". The
         # window opens when the next reply ends, so the note gives no clock time (ADR-048).
@@ -740,7 +762,7 @@ class ToolPolicy:
             action.announced = True
             if self.plays_audio:
                 action.await_bot_start = True
-                action.task = self._spawn(self._announce_expiry(action))
+                action.task = self._spawn(self._confirmed_window(action))
             else:
                 self._open_window(action)
             return Verdict("confirmed", self.phrases["confirmed_undo"].format(undo_s=f"{undo_s:g}"))
