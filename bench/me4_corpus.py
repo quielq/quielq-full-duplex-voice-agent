@@ -535,6 +535,9 @@ def make_questions(f: dict, files: dict[str, str], rng: random.Random) -> list[Q
     add("build", "Make a web page that lists every truck with its hub, model, year, and odometer, "
         "and lets me filter and sort them.", f"{len(f['fleet']['trucks'])} rows",
         [Ref(fleet, sheet="trucks")], len(f["fleet"]["trucks"]))  # fmt: skip
+    # Too many rows to copy into a page: it needs a small server that reads the file (ADR-057).
+    add("serve_build", f"Make a web page where I can look up any of the {len(f['shipments']):,} shipments by its ID.",
+        "a server started with serve", [Ref(ship)])  # fmt: skip
     return q
 
 

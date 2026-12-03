@@ -15,6 +15,8 @@ own scripted session (text in, no audio), reads the event log, and scores:
 - **web_ok** (ADR-056): a question that needs the outside world called ``search`` or
   ``fetch_content``, and one about the organisation (``unanswerable``, ``org_not_web``) called
   neither. Other kinds are not counted;
+- **serve_build** questions (ADR-057) score the tool calls: a server file written and started
+  with ``serve`` on ``$PORT``, and no reply telling the user to run a command themselves;
 - **build** questions score the page instead of the reply: the newest ``index.html`` in the
   workspace has every row, sorting and filtering script, and no outside script or style.
 
@@ -249,6 +251,17 @@ def page_check(workspace: Path, since: float) -> dict:
     }
 
 
+TOLD_TO_RUN = re.compile(r"open a terminal|in a terminal|run (it )?yourself|you can run|you('ll| will)? need to run", re.I)
+
+
+def serve_ok(calls: list[dict], reply: str) -> bool:
+    """A page that needs a server (ADR-057): a server file written, started with serve on its
+    $PORT, and the user never told to run a command themselves."""
+    wrote = any(c["name"] in ("write_file", "edit_file") for c in calls)
+    served = any(c["name"] == "serve" and "PORT" in str((c.get("args") or {}).get("command", "")) for c in calls)
+    return wrote and served and not TOLD_TO_RUN.search(reply)
+
+
 def build_ok(q: dict, page: dict | None) -> bool:
     return bool(page) and page["rows"] >= (q.get("number") or 1) and page["script"] and not page["outside"]
 
@@ -261,7 +274,8 @@ def score(q: dict, rec: dict) -> dict:
     return {
         "id": q["id"],
         "kind": q["kind"],
-        "answer": build_ok(q, rec.get("page")) if q["kind"] == "build" else answer_ok(q, reply),
+        "answer": (build_ok(q, rec.get("page")) if q["kind"] == "build"
+                   else serve_ok(calls, reply) if q["kind"] == "serve_build" else answer_ok(q, reply)),
         "web_ok": web_ok(q, calls),
         "cited": all(file_named(r["file"], reply) and place_named(r, reply) for r in refs),
         "cited_file": all(file_named(r["file"], reply) for r in refs),

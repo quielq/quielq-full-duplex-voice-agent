@@ -140,7 +140,7 @@ Each card uses the sections the eval card proposals share.
 
 - **Purpose:** whether the ME4 agent answers questions about a document zip correctly, cites the file and page, and how fast, before the checking day.
 - **Data:**
-  - 55 generated questions over a fictional corpus (seeded, contamination-free), 20 kinds, including unanswerable and web questions, and since Dec 3 two that ask for the web when the documents hold the answer (`org_not_web`), one public fact about a truck model the documents name (`named_public`), and one page to build (`build`);
+  - 56 generated questions over a fictional corpus (seeded, contamination-free), 21 kinds, including unanswerable and web questions, and since Dec 3 two that ask for the web when the documents hold the answer (`org_not_web`), one public fact about a truck model the documents name (`named_public`), one page to build (`build`), and one page that needs a server (`serve_build`, ADR-057);
   - 22 hand-checked questions over four public reports.
   - Gold: answer, tolerance, file, and page, slide, or sheet.
 - **Method:** each question in its own scripted text session through the real pipeline (tool policy, ledger, filters), with the `me4` agent by default. Live runs need `ME3_LIVE=1`.

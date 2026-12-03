@@ -229,6 +229,7 @@ def test_the_corpus_asks_about_sources_and_a_page(built):
     _, _, meta = built
     kinds = Counter(q["kind"] for q in meta["questions"])
     assert kinds["org_not_web"] == 2 and kinds["named_public"] == 1 and kinds["build"] == 1
+    assert kinds["serve_build"] == 1
     build = next(q for q in meta["questions"] if q["kind"] == "build")
     assert build["number"] == 120 and build["refs"][0]["sheet"] == "trucks"
     maker = next(q for q in meta["questions"] if q["kind"] == "named_public")
@@ -276,3 +277,14 @@ def test_page_check_reads_the_pages_own_scripts(tmp_path):
     (site / "index.html").write_text((site / "index.html").read_text() + '<script src="../secret.js"></script>')
     got = ev.page_check(tmp_path, since=0)
     assert got == {"path": "fleet/index.html", "rows": 3, "script": True, "outside": False}
+
+
+def test_serve_ok_wants_a_server_started_on_its_port_and_no_chores_for_the_user():
+    wrote = {"name": "write_file", "args": {"path": "ships/server.py", "content": "..."}}
+    served = {"name": "serve", "args": {"action": "start", "name": "ships", "command": 'python3 server.py "$PORT"'}}
+    fixed = {"name": "serve", "args": {"action": "start", "name": "ships", "command": "python3 server.py 8000"}}
+    assert ev.serve_ok([wrote, served], "It is running. Want me to open it?")
+    assert not ev.serve_ok([wrote, fixed], "It is running.")  # a port it picked itself
+    assert not ev.serve_ok([wrote], "Open a terminal and run python3 server.py.")
+    assert not ev.serve_ok([wrote, served], "To start it, open a terminal in the folder.")
+    assert ev.score(_q("serve_build"), {"reply": "Ready.", "tool_calls": [wrote, served]})["answer"]
