@@ -368,8 +368,10 @@ def _start(name: str, command: str, port: int) -> dict:
     root = workspace_dir()
     log = root / ".services" / f"{name}.log"
     log.parent.mkdir(exist_ok=True)
+    if log.exists():  # each start gets a fresh log, so an old error is never read as a new one
+        log.replace(log.with_suffix(".log.1"))
     env = _command_env() | {"PORT": str(port)}
-    with open(log, "ab") as f:
+    with open(log, "wb") as f:
         proc = subprocess.Popen(_sandboxed(command, "local", env=env), cwd=root, env=env, stdout=f,
                                 stderr=subprocess.STDOUT, start_new_session=True)  # fmt: skip
     return {"pid": proc.pid, "command": command, "port": port, "log": str(log), "started_at": time.time()}
@@ -540,6 +542,8 @@ def send_file(path: Annotated[str, Field(min_length=1, description="File path, r
 
 VOID_TAGS = frozenset("area base br col embed hr img input link meta source track wbr".split())
 PAGE_PROBLEMS_SHOWN = 12
+# A page that calls a fixed address on this machine breaks when its server gets another port (ADR-057).
+FIXED_LOCAL = re.compile(r"\b(?:https?|wss?)://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(?::\d+)?[^\s\"'`)]*", re.I)
 SELF_CLOSING = frozenset("p li td th tr option html body head".split())  # HTML closes these itself
 
 
@@ -600,7 +604,7 @@ class _PageScan(HTMLParser):
 def check_page(
     path: Annotated[str, Field(min_length=1, description="HTML file, relative to the workspace")],
 ) -> dict:
-    """Check a page you built before calling it done: tags left open, links and images to files that do not exist, images without alt text, and scripts or styles from other sites."""
+    """Check a page you built before calling it done: tags left open, links and images to files that do not exist, images without alt text, scripts or styles from other sites, and calls to a fixed address on this machine."""
     try:
         target = inside(path, [workspace_dir()])
     except OutsideRoots as e:
@@ -609,10 +613,21 @@ def check_page(
         return {"error": "check_page reads HTML files only"}
     if not target.is_file():
         return {"error": f"no file at {path}"}
+    html = target.read_text(errors="replace")
     scan = _PageScan()
-    scan.feed(target.read_text(errors="replace"))
+    scan.feed(html)
     scan.close()
     problems = list(scan.problems)
+    code = [(target.name, html)]
+    for kind, ref, _line in scan.refs:
+        local = (target.parent / unquote(urlsplit(ref).path)).resolve() if kind == "script" and not urlsplit(ref).scheme else None
+        if local and local.is_relative_to(workspace_dir().resolve()) and local.is_file():
+            code.append((local.name, local.read_text(errors="replace")))
+    for name, text in code:
+        if found := FIXED_LOCAL.search(text):
+            problems.append(f"{name} calls {found.group(0)}, a fixed address on this machine. Let the page's server "
+                            "serve the page too, call it with a relative path such as api/items, and open it with "
+                            "open_served_page")
     problems += [f"<{t}> on line {line} is never closed" for t, line in scan.stack if t not in SELF_CLOSING]
     outside = []
     for kind, ref, line in scan.refs:

@@ -719,3 +719,20 @@ def test_check_page_finds_what_a_reader_would_hit(data):
     assert "no alt text" in problems and "no <title>" in problems and "viewport" in problems
     assert "outside" in workspace.check_page("../documents/x.html")["error"]
     assert "HTML files only" in workspace.check_page("trucks/style.css")["error"]
+
+
+def test_check_page_flags_a_fixed_address_on_this_machine(data):
+    """ADR-057: the Dec 3 shipments page called http://127.0.0.1:8765/api from shipments.js, so it
+    broke when its server got another port."""
+    site = data / "workspace" / "ships"
+    site.mkdir(parents=True)
+    head = '<!doctype html><html><head><meta name="viewport" content="x"><title>S</title></head><body>'
+    (site / "app.js").write_text('const API = "http://127.0.0.1:8765/api";\nfetch(API + "/summary");')
+    (site / "index.html").write_text(head + '<script src="app.js"></script></body></html>')
+    problems = workspace.check_page("ships/index.html")["problems"]
+    assert len(problems) == 1 and "app.js calls http://127.0.0.1:8765/api" in problems[0]
+    assert "relative path" in problems[0] and "open_served_page" in problems[0]
+    (site / "app.js").write_text('fetch("api/summary");')
+    assert workspace.check_page("ships/index.html")["ok"]
+    (site / "index.html").write_text(head + '<script>fetch("http://localhost/api")</script></body></html>')
+    assert "index.html calls http://localhost/api" in workspace.check_page("ships/index.html")["problems"][0]

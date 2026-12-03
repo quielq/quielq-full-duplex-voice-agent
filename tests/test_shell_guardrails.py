@@ -304,3 +304,14 @@ def test_a_server_that_crashes_is_reported_with_its_log(live, monkeypatch):
     assert out["running"] is False and "FileNotFoundError" in out["log"] and "Do not offer to open it" in out["note"]
     gone = workspace.open_served_page("ships")
     assert "has stopped" in gone["error"] and "FileNotFoundError" in gone["log"]
+
+
+@darwin_only
+def test_each_start_gets_a_fresh_log(live, monkeypatch):
+    """ADR-057: an old traceback at the end of the log was read twice as the new failure."""
+    monkeypatch.setattr(workspace, "SERVE_READY_S", 0.5)
+    assert "old" in workspace.serve("start", "job", "echo old; exit 1")["log"]
+    out = workspace.serve("start", "job", "echo new; exit 1")
+    assert "new" in out["log"] and "old" not in out["log"]
+    assert "old" in (workspace.workspace_dir() / ".services" / "job.log.1").read_text()
+    assert "old" not in workspace.serve_status("job")["log"]
