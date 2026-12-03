@@ -70,7 +70,9 @@ GITHUB_API_VERSION = "2022-11-28"   # supported until March 10, 2028 (docs.githu
 # open_published_site (ADR-049): GitHub Pages builds for about a minute, so wait a little for the page.
 SITE_UP_TRIES = 6
 SERVED_PAGE = re.compile(r"^(?!/)(?!.*\.\.)[\w./-]{0,200}$")  # a path on the service, never an address
-SERVE_WAIT_S = 0.25
+SERVE_READY_S = 4.0   # how long serve waits for a new job to listen or fail, under the policy timeout
+SERVE_POLL_S = 0.1
+LOG_TAIL_LINES = 15
 SITE_UP_WAIT_S = 3.0
 SITE_UP_TIMEOUT_S = 3.0
 
@@ -472,11 +474,29 @@ def serve(
     services[name] = _start(name, command, port or _free_port())
     _save_services(services)
     port = services[name]["port"]
-    time.sleep(SERVE_WAIT_S)  # a command that fails at once says so now, not on the next call
-    if not _alive(services[name]["pid"]):
-        return {"name": name, "action": action, "running": False, "note": "It stopped at once. Read its log with serve_status."}
-    return {"name": name, "action": action, "pid": services[name]["pid"], "port": port,
-            "address": f"http://127.0.0.1:{port}/"}  # fmt: skip
+    return {"name": name, "action": action, **_ready(services[name])}
+
+
+def _log_tail(service: dict, lines: int = LOG_TAIL_LINES) -> str:
+    log = Path(service.get("log", ""))
+    return _clip("\n".join(log.read_text(errors="replace").splitlines()[-lines:])) if log.is_file() else ""
+
+
+def _ready(service: dict) -> dict:
+    """Wait until a new job listens on its port or stops, so a crash is reported with its log
+    now, not as a running service the user is then asked to open (ADR-057)."""
+    pid, port = service["pid"], service["port"]
+    deadline = time.monotonic() + SERVE_READY_S
+    while True:
+        if not _alive(pid):
+            return {"running": False, "log": _log_tail(service),
+                    "note": "It stopped. Fix the cause in its log, then start it again. Do not offer to open it."}
+        if _listeners(port) & _family(pid):
+            return {"running": True, "listening": True, "pid": pid, "port": port, "address": f"http://127.0.0.1:{port}/"}
+        if time.monotonic() >= deadline:
+            return {"running": True, "listening": False, "pid": pid, "port": port, "log": _log_tail(service),
+                    "note": "It runs but is not listening on $PORT yet. A web server must listen on 127.0.0.1 at $PORT."}
+        time.sleep(SERVE_POLL_S)
 
 
 @mcp.tool(
@@ -861,13 +881,17 @@ def open_served_page(
     if not _live():
         return _mock("open_served_page", name=name, path=path)
     service = _services().get(name)
-    if not service or not _alive(service["pid"]):
-        return {"error": f"no running service called {name}. Start it with serve first"}
+    if not service:
+        return {"error": f"no service called {name}. Start it with serve first"}
+    if not _alive(service["pid"]):
+        return {"error": f"{name} has stopped. Fix the cause in its log, then start it again with serve. "
+                         "Do not ask the user to say yes again.", "log": _log_tail(service)}
     port = service.get("port")
     if not port:
         return {"error": f"{name} was started without a port. Restart it with serve"}
     if not _listeners(port) & _family(service["pid"]):
-        return {"error": f"{name} is not listening on its port {port}. Check its log with serve_status"}
+        return {"error": f"{name} is not listening on its port {port}. It must listen on 127.0.0.1 at $PORT.",
+                "log": _log_tail(service)}
     url = f"http://127.0.0.1:{port}/{path}"
     return _open(url) or {"opened": True, "url": url}
 

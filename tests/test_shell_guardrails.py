@@ -198,8 +198,11 @@ def test_a_served_page_opens_only_from_its_own_service(live, monkeypatch):
     """ADR-057: serve gives the port, and open_served_page opens only what that service listens on."""
     opened = []
     monkeypatch.setattr(workspace, "_open", lambda url: opened.append(url))
+    monkeypatch.setattr(workspace, "SERVE_READY_S", 1.0)
     web = workspace.serve("start", "web", 'python3 -m http.server "$PORT" --bind 127.0.0.1')
-    assert workspace.serve("start", "idle", "sleep 30")["port"]
+    assert web["listening"] is True  # serve waits until it listens
+    idle = workspace.serve("start", "idle", "sleep 30")
+    assert idle["running"] and idle["listening"] is False and "$PORT" in idle["note"]
     try:
         assert web["address"] == f"http://127.0.0.1:{web['port']}/" and _wait_listening(web["port"])
         assert workspace.serve_status("web")["port"] == web["port"]
@@ -210,7 +213,7 @@ def test_a_served_page_opens_only_from_its_own_service(live, monkeypatch):
         services["idle"]["port"] = web["port"]
         workspace._save_services(services)
         assert "not listening" in workspace.open_served_page("idle")["error"]
-        assert "no running service" in workspace.open_served_page("nope")["error"]
+        assert "no service called" in workspace.open_served_page("nope")["error"]
         assert "plain path" in workspace.open_served_page("web", "../secret")["error"]
         assert "plain path" in workspace.open_served_page("web", "//evil.example/")["error"]
         assert opened == [web["address"] + "index.html"]
@@ -289,3 +292,15 @@ def test_a_script_finds_the_documents_by_documents(live):
 def test_cd_is_a_read():
     assert check("cd site && ls").verdict == RUN
     assert check("cd shipment-lookup && python3 server.py").words == "go to shipment-lookup, then run server.py with Python"
+
+
+@darwin_only
+def test_a_server_that_crashes_is_reported_with_its_log(live, monkeypatch):
+    """A Dec 3 live run: the server died on a wrong path, serve said it ran, and the user was asked
+    to say yes again and again. Now serve waits, and both tools return the log."""
+    monkeypatch.setattr(workspace, "_open", lambda url: pytest.fail("opened a dead service"))
+    (workspace.workspace_dir() / "server.py").write_text("import time; time.sleep(0.5); open('/nope/ships.csv')\n")
+    out = workspace.serve("start", "ships", "python3 server.py")
+    assert out["running"] is False and "FileNotFoundError" in out["log"] and "Do not offer to open it" in out["note"]
+    gone = workspace.open_served_page("ships")
+    assert "has stopped" in gone["error"] and "FileNotFoundError" in gone["log"]

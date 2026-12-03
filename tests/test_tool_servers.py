@@ -413,6 +413,7 @@ def test_live_bash_timeout_kills_the_command(monkeypatch, data):
 
 def test_live_serve_starts_logs_and_stops(monkeypatch):
     monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    monkeypatch.setattr(workspace, "SERVE_READY_S", 0.3)
     pid = workspace.serve("start", "job", "echo up; sleep 30")["pid"]
     deadline = time.monotonic() + 5
     while "up" not in workspace.serve_status("job")["log"] and time.monotonic() < deadline:
