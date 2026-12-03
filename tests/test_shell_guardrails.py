@@ -182,6 +182,44 @@ def test_a_service_can_listen_on_this_machine_only(live):
     workspace.serve("stop", "web")
 
 
+def _wait_listening(port):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.2).close()
+            return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+@darwin_only
+def test_a_served_page_opens_only_from_its_own_service(live, monkeypatch):
+    """ADR-057: serve gives the port, and open_served_page opens only what that service listens on."""
+    opened = []
+    monkeypatch.setattr(workspace, "_open", lambda url: opened.append(url))
+    web = workspace.serve("start", "web", 'python3 -m http.server "$PORT" --bind 127.0.0.1')
+    assert workspace.serve("start", "idle", "sleep 30")["port"]
+    try:
+        assert web["address"] == f"http://127.0.0.1:{web['port']}/" and _wait_listening(web["port"])
+        assert workspace.serve_status("web")["port"] == web["port"]
+        assert workspace.open_served_page("web", "index.html") == {"opened": True, "url": web["address"] + "index.html"}
+        assert "not listening" in workspace.open_served_page("idle")["error"]
+        # A service pointed at another's port is still not the one listening there.
+        services = workspace._services()
+        services["idle"]["port"] = web["port"]
+        workspace._save_services(services)
+        assert "not listening" in workspace.open_served_page("idle")["error"]
+        assert "no running service" in workspace.open_served_page("nope")["error"]
+        assert "plain path" in workspace.open_served_page("web", "../secret")["error"]
+        assert "plain path" in workspace.open_served_page("web", "//evil.example/")["error"]
+        assert opened == [web["address"] + "index.html"]
+        assert workspace.serve("restart", "web")["port"] == web["port"]  # a restart keeps the port
+    finally:
+        workspace.serve("stop", "web")
+        workspace.serve("stop", "idle")
+
+
 @darwin_only
 def test_no_read_only_folders_does_not_open_every_read(tmp_path):
     secret = tmp_path / "secret"

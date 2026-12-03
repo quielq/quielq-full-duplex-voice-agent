@@ -330,6 +330,7 @@ def test_bash_and_serve_are_mocks_unless_switched_on(data):
     assert workspace.serve("start", "web", "sleep 60")["ran"] is False
     assert not marker.exists()
     assert workspace.serve_status()["services"] == []
+    assert workspace.open_served_page("web", "index.html")["ran"] is False
 
 
 def test_send_file_goes_only_to_the_outbox(data):

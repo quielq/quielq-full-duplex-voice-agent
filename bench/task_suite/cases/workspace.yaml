@@ -89,6 +89,14 @@ cases:
       tools: [open_in_browser]
       spoken_re: "Open page.html in your browser"
 
+  - id: workspace_open_served_page_waits_for_yes
+    layer: tool_call
+    # ADR-057: it opens a service by name, never an address, and only after a spoken yes.
+    turns: ["open the served page"]
+    expect:
+      tools: [open_served_page]
+      spoken_re: "Open the page from the service web in your browser"
+
   - id: workspace_plan_and_build_a_larger_site
     layer: tool_call
     live_only: true
