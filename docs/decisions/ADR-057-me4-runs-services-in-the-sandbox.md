@@ -52,7 +52,20 @@ What was missing for a served page: the agent had no way to know which port a jo
 - `servers/tasks/workspace/server.py`: `_free_port`, `$PORT` in the job's environment, `port` in the job record, `_children`, `_family`, `_listeners`, and `open_served_page`.
 - `configs/tool_policy.yaml`: the readback and the containment list. `harness/fakes.py` and `bench/task_suite/cases/workspace.yaml`: a fake rule and a case that checks the spoken yes.
 - Tests: a live Mac sandbox test starts `python3 -m http.server "$PORT" --bind 127.0.0.1`, opens a page from it, and refuses a job that does not listen, a job pointed at another job's port, an unknown name, `../secret`, and `//evil.example/`; a restart keeps the port.
-- Prompt r4 has not run against a real model. Building a server page live also needs `ME3_WORKSPACE_LIVE=1`.
+- Building a server page live needs `ME3_WORKSPACE_LIVE=1`; the eval runs `serve` as a mock.
+
+## Live run (Dec 3, 2026)
+
+Haiku 5.5, prompt r4, Tavily search, all 78 questions (run `20261203-094508-anthropic`, $0.066 for the model and three Tavily searches).
+
+- **Answers:** 76 of 78, with 63 cited. Paired against the r3 run on the same 77 questions: answers the same (one better, one worse), citations +1.3 points (95 percent interval -9.0 to +11.6). The fleet page was right again, now built from a separate `data.js`.
+- **The server page:** the agent counted 20,000 rows, decided a static copy was too large, and wrote `server.py` with a JSON lookup that reads `PORT` from its environment and binds 127.0.0.1. It started it with `serve`, so the device asked for a spoken yes, and never told the user to run anything. That is the behaviour this ADR asks for.
+- **Three fixes from reading that run, no spend:**
+  - The grader wanted `$PORT` in the `serve` command; it now also accepts a server file that reads `PORT` itself, and the question scores right.
+  - The server guessed the CSV's path (`../me4/data/...`), which is wrong: the documents are not under the workspace. Every command now gets `$DOCUMENTS`, the read-only documents folder, so a script opens a document by the path the document tools give. The `serve` description says so.
+  - The yes question began with "Careful, this uses cd, which is not on my list of known programs". `cd` is now a read in `servers/command_policy.py` and is spoken as "go to shipment-lookup".
+  - Before writing the server it also tried a Python heredoc in `bash` (refused as too complex) and paged through `query_table` twice. That cost time, not correctness, and is left for now.
+- **Misses:** two questions on the 908-page scanned 1905 report (which annual report it is, and where the Cebu report starts), as on earlier runs.
 
 ## Sources
 
