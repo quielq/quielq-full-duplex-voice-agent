@@ -264,3 +264,15 @@ def test_page_check_counts_rows_script_and_outside_code(tmp_path):
     assert not ev.build_ok(_q("build"), ev.page_check(tmp_path, since=0))
     assert ev.page_check(tmp_path, since=page.stat().st_mtime + 10)["path"] is None  # an old page
     assert ev.score(_q("build"), {"reply": "done", "page": got})["answer"]
+
+
+def test_page_check_reads_the_pages_own_scripts(tmp_path):
+    site = tmp_path / "fleet"
+    site.mkdir()
+    (site / "index.html").write_text('<select id=hub></select><script src="data.js"></script><script src="app.js"></script>')
+    (site / "data.js").write_text("const TRUCKS = [" + ",".join(f'["T-{n:03d}"]' for n in range(1, 4)) + "];")
+    (site / "app.js").write_text("function sortBy(){}")
+    (tmp_path / "secret.js").write_text("T-999")  # outside the page's folder: never read
+    (site / "index.html").write_text((site / "index.html").read_text() + '<script src="../secret.js"></script>')
+    got = ev.page_check(tmp_path, since=0)
+    assert got == {"path": "fleet/index.html", "rows": 3, "script": True, "outside": False}

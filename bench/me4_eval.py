@@ -222,6 +222,16 @@ def web_ok(q: dict, calls: list[dict]) -> bool | None:
     return None
 
 
+LOCAL_PART = re.compile(r"""<(?:script[^>]*\bsrc|link[^>]*\bhref)\s*=\s*["']([^"':?#]+\.(?:js|css))["']""", re.I)
+
+
+def _local_parts(page: Path, html: str) -> list[Path]:
+    """The scripts and styles a page loads from its own folder, so a page split into files still counts."""
+    root = page.parent.resolve()
+    parts = [(page.parent / ref).resolve() for ref in LOCAL_PART.findall(html)]
+    return [f for f in parts if f.is_relative_to(root) and f.is_file()]
+
+
 def page_check(workspace: Path, since: float) -> dict:
     """The newest index.html written after ``since``: its rows, its script, and outside code."""
     pages = [p for p in workspace.rglob("index.html") if p.stat().st_mtime >= since] if workspace.is_dir() else []
@@ -229,6 +239,7 @@ def page_check(workspace: Path, since: float) -> dict:
         return {"path": None, "rows": 0, "script": False, "outside": False}
     page = max(pages, key=lambda p: p.stat().st_mtime)
     html = page.read_text(errors="replace")
+    html += "".join(f.read_text(errors="replace") for f in _local_parts(page, html))
     low = html.lower()
     return {
         "path": str(page.relative_to(workspace)),
