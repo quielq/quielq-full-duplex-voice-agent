@@ -43,6 +43,18 @@ Run `20261203-100656-941bbf`, live mic, `ME3_WORKSPACE_LIVE=1`. The agent starte
   - `open_served_page` on a stopped job returns the log and says not to ask for another yes.
 - **Test:** a live Mac sandbox test starts a server that dies on a missing file and checks that both tools return the `FileNotFoundError` and that nothing opens.
 
+## Second manual run: fewer questions (Dec 3, 2026)
+
+Run `20261203-101618-012abe`: 12 minutes, 28 user turns, 49 model calls, and $0.44 to start one server and open one page. It took 9 spoken yeses where 2 should do. Quiel approved these changes ("Yes, include C"):
+
+- **A yes is never dropped.** The user's yes cut off "say cancel in 5 seconds", so the line never played, and the harness dropped the open 30 s later as unheard. Now the undo window opens anyway after `confirmed_window_s` (3 s), logged as `window_opened_unheard`.
+- **No undo line after a yes to open or start.** `open_in_browser`, `open_served_page`, `open_published_site`, and `serve` have `undo_s: 0`: they still ask, then run at once. `bash` changes, `publish_site`, and messages keep the window.
+- **A restart does not ask again.** Once the user says yes to a service's command, a start or restart of that service with the same command (or none, so the stored one) runs at once for the rest of the session, logged as `allowed` by `approved_service`. A new or changed command asks. A script edited between restarts runs without a new yes: it is still inside the sandbox, writes only to the workspace, and listens on this machine only. The approval lives in the harness, not the server, so it ends with the session.
+- **A fresh log for each start.** Old tracebacks at the end of the log were read twice as the current failure. Each start moves the old log to `.log.1`.
+- **`check_page` flags a fixed local address.** The page called `http://127.0.0.1:8765/api`, so it broke when its server got another port.
+- **Prompt r5:** look for the project and its server with `list_files` and `serve_status` before querying or building; one server serves the page and its API, the page calls a relative path, documents come from `$DOCUMENTS`, and it is opened with `open_served_page`; after a crash, fix and start again in the same reply; never ask in words for what the device asks; no words between tool calls while fixing.
+- **Tests:** the lost yes, the undo settings, approved restarts (same, changed, and unapproved commands), the fresh log, the fixed address check, and a task-suite conversation where a restart after a yes runs with no second question.
+
 ## Alternatives
 
 - **Keep `me4` without commands (ADR-056).** Rejected by Quiel: the agent then hands its user a terminal chore, which a hands-free agent should not do.

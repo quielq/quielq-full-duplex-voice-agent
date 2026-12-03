@@ -53,7 +53,7 @@ Each server is its own process, so a server gets only its own secrets, and a cra
 | `docs` | `index_documents`, `local_search`, `search_document`, `list_documents`, `read_document`, `list_tables`, `query_table` | Real, SQLite FTS5 with word stemming. A hit has the document's title, section, and page, slide, or sheet (ADR-050, ADR-052). Pictures with no text wait for the `vision` stage. Every CSV, sheet, and Word or slide table is also a SQL table in `doc_tables.db`; `query_table` runs one SELECT, read-only, scoped, 3 s and 200 rows at most (ADR-053) | Put files in `data/documents`, which the agent can read but never write. A document agent sees only its folders (ADR-039) |
 | `workspace` | `read_file`, `list_files`, `write_file`, `edit_file`, `grep`, `serve_status` | Real, confined to `data/workspace` | |
 | `workspace` | `bash`, `serve` | Mock | `ME3_WORKSPACE_LIVE=1` and a working sandbox. A command reads the documents, read-only, under `$DOCUMENTS`; `serve` gives a job its port as `$PORT` (ADR-057) |
-| `workspace` | `check_page` | Real, read-only. Checks a built HTML page: open tags, local links and images that do not exist, images without alt text, outside scripts and styles, no title or viewport (ADR-056) | |
+| `workspace` | `check_page` | Real, read-only. Checks a built HTML page: open tags, local links and images that do not exist, images without alt text, outside scripts and styles, no title or viewport (ADR-056), and calls to a fixed address on this machine such as `127.0.0.1:8765` (ADR-057) | |
 | `workspace` | `open_in_browser` | Mock | `ME3_WORKSPACE_LIVE=1`. Runs outside the sandbox, HTML in the workspace only (ADR-026) |
 | `workspace` | `publish_site` | Mock | `ME3_TOOL_STAGES=pages=github`, with `ME3_PAGES_TOKEN` and `ME3_PAGES_REPO` in `.env`. One folder to one GitHub Pages repo (ADR-049) |
 | `workspace` | `open_published_site` | Mock | `ME3_WORKSPACE_LIVE=1`. Opens only a site this device published, by its name (ADR-049) |
@@ -214,7 +214,7 @@ Three things make that work (ADR-028):
 ME3_WORKSPACE_LIVE=1 ME3_TOOL_STAGES=search=tavily uv run python -m harness.bot --stages stt=deepgram_flux,llm=anthropic,tts=cartesia --echo-cancel --ui
 ```
 
-A `bash` read such as `ls` or `grep` runs at once (ADR-034). A `bash` change or run, and every `serve`, `open_in_browser`, `open_served_page`, `publish_site` and `open_published_site` call, asks for a spoken yes. That is deliberate: those are the tools that can do real harm.
+A `bash` read such as `ls` or `grep` runs at once (ADR-034). A `bash` change or run, and every `serve`, `open_in_browser`, `open_served_page`, `publish_site` and `open_published_site` call, asks for a spoken yes. Opening a page and `serve` run right after the yes, with no undo line, and a restart of a service with the command the user already approved in the session runs with no new question (ADR-057). That is deliberate: those are the tools that can do real harm.
 
 ## Background tasks
 
