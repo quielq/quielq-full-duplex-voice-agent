@@ -355,6 +355,8 @@ def test_the_research_agent_is_built_in_with_its_own_tools_and_prompt(store):
     assert "notes.md" in prompt and "open_in_browser" in prompt and "images set to true" in prompt
     assert "check_page" in prompt and "check_page" in RESEARCH_TOOLS
     assert "$PORT" in prompt and "open_served_page" in prompt and "Never ask the user to run a command" in prompt
+    assert "serve_status to see whether the project" in prompt and "relative path such as api/items" in prompt
+    assert "$DOCUMENTS" in prompt and "never ask in words first" in prompt
 
 
 def test_the_builder_cannot_make_a_research_agent(store, tmp_path):
@@ -391,7 +393,7 @@ def test_a_research_agent_starts_docs_knowledge_and_workspace_scoped(cfg, store,
                                 handle_sigint=False, agent=store.get("me4")))  # fmt: skip
     assert set(seen["servers"]) == {"docs", "knowledge", "workspace"} and seen["scope"] == ["me4"]
     agent_event = next(e for e in emitted if e["event"] == "agent")
-    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r4"
+    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r5"
 
 
 async def test_a_typed_line_needs_a_session_and_stays_short_and_same_site(tmp_path):
