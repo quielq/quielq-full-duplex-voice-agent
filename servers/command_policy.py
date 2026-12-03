@@ -32,7 +32,7 @@ TOO_COMPLEX = "I only run simple commands: words, quotes, pipes, and, or, semico
 
 # What each program does, for the verdict. Reads never ask.
 READS = frozenset("""
-    ls cat head tail wc grep egrep fgrep rg find tree pwd echo printf sort uniq cut tr diff cmp
+    cd ls cat head tail wc grep egrep fgrep rg find tree pwd echo printf sort uniq cut tr diff cmp
     file stat du df which basename dirname realpath readlink date true false test [ jq column nl
     md5 md5sum shasum sha256sum xxd od hexdump strings seq yes expr comm paste fold fmt rev tac
 """.split())
@@ -358,7 +358,8 @@ def _describe(prog: str, words: list[str], args: list[str], simple: _Simple) -> 
                 "find": "find files", "wc": "count lines", "cat": f"read {_quote(args)}" if args else "read the input",
                 "head": f"read the start of {_quote(args)}" if args else "read the start",
                 "tail": f"read the end of {_quote(args)}" if args else "read the end",
-                "echo": "print some text", "printf": "print some text"}.get(prog, f"run {prog}")  # fmt: skip
+                "echo": "print some text", "printf": "print some text",
+                "cd": f"go to {_quote(args)}" if args else "go to the workspace"}.get(prog, f"run {prog}")  # fmt: skip
     else:
         text = f"run {prog}" + (f" on {_quote(args)}" if args else "")
     for op, target in simple.writes:

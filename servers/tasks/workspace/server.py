@@ -93,7 +93,10 @@ def _command_env() -> dict[str, str]:
     env = {k: os.environ[k] for k in ENV_ALLOWED if k in os.environ}
     tmp = workspace_dir() / ".tmp"
     tmp.mkdir(exist_ok=True)
-    return env | {"HOME": str(workspace_dir()), "PATH": SAFE_PATH, "TMPDIR": str(tmp)}
+    # $DOCUMENTS is the documents folder, read-only, so a script can open a document by the path
+    # the document tools give, such as $DOCUMENTS/me4/data/shipments.csv (ADR-057).
+    return env | {"HOME": str(workspace_dir()), "PATH": SAFE_PATH, "TMPDIR": str(tmp),
+                  "DOCUMENTS": str(documents_dir().resolve())}
 
 
 def _sandboxed(command: str, network: str, cwd: Path | None = None, env: dict[str, str] | None = None) -> list[str]:
@@ -443,7 +446,8 @@ def serve(
 ) -> dict:
     """Start, stop, or restart a background job or web server in the workspace. The command gets
     a free port in $PORT and must listen on 127.0.0.1 at that port, for example
-    python3 -m http.server "$PORT" --bind 127.0.0.1. A restart keeps the port."""
+    python3 -m http.server "$PORT" --bind 127.0.0.1. A restart keeps the port. The documents are
+    read-only under $DOCUMENTS, by the paths the document tools give."""
     if not _live():
         return _mock("serve", action=action, name=name, command=command)
     services = _services()

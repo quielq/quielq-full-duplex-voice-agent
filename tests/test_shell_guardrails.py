@@ -272,3 +272,20 @@ def test_rm_keeps_a_copy_first(live):
     kept = [workspace.workspace_dir() / k for k in out["kept_copies"]]
     assert len(kept) == 2 and (kept[0] / "index.html").read_text() == "<p>hi</p>"
     assert kept[1].read_text() == "x"
+
+
+@darwin_only
+def test_a_script_finds_the_documents_by_documents(live):
+    """ADR-057: $DOCUMENTS is the read-only documents folder, so a server can open a document."""
+    docs = live / "documents" / "me4"
+    docs.mkdir(parents=True)
+    (docs / "a.csv").write_text("id\n1\n")
+    out = run("python3 -c \"import os; print(open(os.environ['DOCUMENTS'] + '/me4/a.csv').read())\"")
+    assert out["returncode"] == 0 and "id" in out["stdout"]
+    out = run("python3 -c \"import os; open(os.environ['DOCUMENTS'] + '/me4/b.csv', 'w')\"")
+    assert out["returncode"] != 0  # still read-only
+
+
+def test_cd_is_a_read():
+    assert check("cd site && ls").verdict == RUN
+    assert check("cd shipment-lookup && python3 server.py").words == "go to shipment-lookup, then run server.py with Python"
