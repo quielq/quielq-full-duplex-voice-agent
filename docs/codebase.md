@@ -123,6 +123,7 @@ servers/            MCP servers, one process each
   sandbox.py        sandbox-exec on the Mac, bwrap on the Pi
   documents.py      parses each document into units with their page, slide, or sheet (ADR-052)
   doc_index.py      the fast pass: unzip, parse in 3 processes, one writer into the SQLite FTS5 index
+  xlsx_recalc.py    recalculates a workbook whose formulas have no saved values, with LibreOffice (ADR-058)
   doc_tables.py     every table as read-only SQL for list_tables and query_table (ADR-053)
   vision.py         the second pass: scanned pages and picture slides read by Haiku vision (ADR-052)
   tasks/<name>/     clock, notes, docs, workspace, knowledge, music, comms,
@@ -340,9 +341,10 @@ def scope() -> list[Path] | None:
 How a zip of documents becomes something the agent can answer from (ADR-052 to ADR-055):
 
 - **Fast pass.** `doc_index` unpacks the zip, then three parse processes read the files, cheapest first, while one writer puts the chunks into `data/docs_index.db` (SQLite FTS5, BM25). At most two parsed files per process wait for the writer, so memory stays flat. Search works from the first file written.
-- **Tables.** Every CSV, sheet, and Word or slide table also goes into `data/doc_tables.db`. `query_table` runs one read-only SELECT there, under an authorizer that allows only the agent's own tables, with a time, row, and character limit. A CSV over 1 MB streams in row by row, and only 2,000 of its rows are searchable.
+- **Workbooks with formulas but no saved values** are recalculated by LibreOffice headless at ingest (`servers/xlsx_recalc.py`, ADR-058), into a cache in `data/xlsx_recalc`; the original is never changed.
+- **Tables.** Every CSV, sheet, and Word or slide table also goes into `data/doc_tables.db`, without its total rows (ADR-058). `query_table` runs one read-only SELECT there, under an authorizer that allows only the agent's own tables, with a time, row, and character limit. A CSV over 1 MB streams in row by row, and only 2,000 of its rows are searchable.
 - **Vision.** Scanned pages and picture-only slides wait in the index's `vision` table. `vision.py` reads them with Haiku under the `anthropic_vision` cap, and a page the agent asks for goes first. Reads are cached by file hash, so a rebuild does not pay twice.
-- **The `me4` agent** is a research agent (`harness/agents.py`, `RESEARCH_TOOLS`): the scoped docs server, the knowledge server for web search, fetch, and weather, and the workspace file, open, and publish tools for building a page (ADR-056), plus `bash`, `serve`, and `open_served_page` in the sandbox when a page needs a server (ADR-057). `doc_scope()` in `servers/common.py` scopes both the docs and workspace servers. Prompt r4 picks the source by what a fact is about: the organisation from the documents, public facts from the web. The typed box on the face (`POST /api/say`) starts the same turn as speech.
+- **The `me4` agent** is a research agent (`harness/agents.py`, `RESEARCH_TOOLS`): the scoped docs server, the knowledge server for web search, fetch, and weather, and the workspace file, open, and publish tools for building a page (ADR-056), plus `bash`, `serve`, and `open_served_page` in the sandbox when a page needs a server (ADR-057). `doc_scope()` in `servers/common.py` scopes both the docs and workspace servers. Prompt r7 (`RESEARCH_PROMPT_VERSION`) picks the source by what a fact is about: the organisation from the documents, public facts from the web. The typed box on the face (`POST /api/say`) starts the same turn as speech.
 - **Measuring it.** `bench/me4_eval.py` asks the gold questions and scores answer, citation, and time, and `bench/retrieval_bench.py` scores search alone. The method is in `docs/evals.md`.
 
 ### The voice servers (`servers/voice_speak/server.py`, `servers/voice_relay.py`)

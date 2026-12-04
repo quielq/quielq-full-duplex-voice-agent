@@ -73,9 +73,10 @@ uv run python -m bench.voice_hop_probe [--frames 250]     # audio hop through th
 uv run python -m bench.task_runner --repeat 5             # task suite on fakes, no spend
 uv run python -m bench.eot_sweep --grid eot_threshold=0.7  # end-of-turn sweep on fakes, no spend (ADR-018)
 ME3_LIVE=1 uv run pytest -q tests/test_live.py            # live Gate 1, spends about $0.0014
-uv run python -m servers.doc_index --zip docs.zip [--name me4]   # unpack a document zip and run the fast pass, no spend (ADR-052)
+uv run python -m servers.doc_index --zip data/me4_demo_source/me4.zip --name me4 --replace   # the ME4 demo files: old folder to data/archive, unpack, recalculate workbooks, index, no spend (ADR-052, ADR-058)
 uv run python -m bench.me4_corpus [--rows N --filler-mb M]   # ME4 practice corpus (fictional) and gold questions in data/me4_eval
 uv run python -m bench.me4_eval [--kind csv_agg --limit N]   # ask and score them plus bench/me4_cases (real reports) with the me4 agent: answer, citation, time; fake LLM unless ME3_LIVE=1
+uv run python -m bench.me4_eval --eval-dir data/me4_demo_eval --questions bench/me4_cases/demo_questions.yaml   # the 38 ME4 demo questions on their own copy (ADR-058)
 ME3_DATA_DIR=data/me4_eval uv run python -m bench.retrieval_bench [--misses]   # right file and place at 1, 5, 10, 40 for the gold questions, no spend (ADR-054)
 ```
 
@@ -93,7 +94,9 @@ Spotify (demo only, ADR-022): register the redirect URI, run `uv run python -m b
 
 Live mic runs refuse the built-in speakers unless `--echo-cancel` is set (WebRTC AEC, ADR-013). `uv run python -m bench.echo_probe [--talker]` measures it with no cloud calls and reads aloud through the speakers.
 
-The ME4 checking day, step by step: `docs/me4-checking-day.md` (ADR-055).
+The ME4 checking day, step by step: `docs/me4-checking-day.md` (ADR-055). The demo documents (Dec 4) are in `data/me4_demo_source`; what each `data/` folder is for: `docs/data-layout.md`; what the project cost: `docs/costs.md`.
+
+Workbooks whose formulas have no saved values are recalculated by LibreOffice at ingest (ADR-058), so the Pi needs `soffice`. TODAY() is computed on the ingest day: index the demo files again on the morning. Tables drop their total rows; the text keeps them.
 
 Document ingest (ADR-052): pypdfium2, python-docx, and python-pptx read every page, slide, and sheet with its location, three parse processes, cheapest first. Scanned pages and picture-only slides wait in the index's `vision` table; `ME3_TOOL_STAGES=vision=anthropic` reads them with Haiku 5.5 under the `anthropic_vision` cap, and a page the agent reads goes first.
 

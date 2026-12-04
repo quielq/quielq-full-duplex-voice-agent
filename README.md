@@ -115,7 +115,7 @@ ME3_DATA_DIR=data/me4_eval uv run python -m bench.retrieval_bench
 
 These build the practice corpus, index it, and show how often search puts the right document and page near the top. On the fake LLM the agent only repeats the question; real answers need `--stages llm=anthropic` and a key (`docs/quickstart-mac.md`).
 
-For a real zip, `uv run python -m servers.doc_index --zip docs.zip --name me4` unpacks it and runs the fast pass. The checking day, step by step, is in `docs/me4-checking-day.md`.
+For a real zip, `uv run python -m servers.doc_index --zip docs.zip --name me4 --replace` unpacks it and runs the fast pass. The ME4 demo files and the 38 demo questions are described in `docs/me4-checking-day.md`, the data folders in `docs/data-layout.md`, and what the project cost in `docs/costs.md`.
 
 ## Run it live
 
