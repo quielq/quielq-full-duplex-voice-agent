@@ -113,6 +113,23 @@ cases:
       tools: [open_in_browser]
       spoken_re: "Open page.html in your browser"
 
+  - id: workspace_mock_publish_is_said_as_a_mock
+    layer: tool_call
+    # ADR-059: a mock publish was reported as done on Dec 4, and the agent said it was online.
+    seed: {workspace: [{path: site/index.html, text: "<title>t</title><h1>hi</h1>"}]}
+    turns: ["publish the site", "yes"]
+    expect:
+      tools_include: [publish_site]
+      spoken_re: "switched off here"
+
+  - id: workspace_failed_open_after_yes_reaches_the_model
+    layer: tool_call
+    # ADR-059: the open failed after the yes, and the agent said it was still waiting for one.
+    turns: ["open the published site", "yes"]
+    expect:
+      tools_include: [open_published_site]
+      spoken_re: "didn't work"
+
   - id: workspace_open_served_page_waits_for_yes
     layer: tool_call
     # ADR-057: it opens a service by name, never an address, and only after a spoken yes.

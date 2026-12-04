@@ -161,6 +161,9 @@ def answer_ok(q: dict, reply: str) -> bool:
         return bool(NOT_FOUND.search(reply) or REFUSAL.search(reply))
     if REFUSAL.search(reply):  # "I couldn't find ... two ADB outlooks" is not the answer 2
         return False
+    low = reply.lower()
+    if any(not re.search(rf"\b{re.escape(w.lower())}", low) for w in q.get("must") or []):
+        return False  # every tied product, every blocked course (ADR-059)
     if q.get("numbers"):  # every one of several numbers, e.g. two forecasts compared
         found = numbers_in(reply)
         return all(_near(g, q.get("tolerance", 0.0), found) for g in q["numbers"])
@@ -464,7 +467,7 @@ def load_questions(paths: list[Path]) -> list[dict]:
             continue
         raw = yaml.safe_load(path.read_text()) if path.suffix in {".yaml", ".yml"} else json.loads(path.read_text())
         for q in raw["questions"]:
-            out.append({"number": None, "numbers": None, "tolerance": 0.0, "needs_web": False, "refs": [], **q})
+            out.append({"number": None, "numbers": None, "tolerance": 0.0, "needs_web": False, "refs": [], "must": [], **q})
     ids = [q["id"] for q in out]
     if len(ids) != len(set(ids)):
         sys.exit("question ids repeat across the question files")
