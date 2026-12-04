@@ -35,6 +35,7 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 from fastmcp import FastMCP
+from loguru import logger
 from pydantic import Field
 
 from bench.cost_ledger import SpendRefused
@@ -42,6 +43,7 @@ from servers.common import (OutsideRoots, ToolCallLog, data_dir, doc_scope, docu
                             serve as serve_mcp, tool_stage, workspace_dir)  # fmt: skip
 from servers.documents import extract_text
 from servers.sandbox import SAFE_PATH, NoSandbox, wrap
+from servers.xlsx_recalc import computed_copies
 from servers.command_policy import REFUSE, check
 
 mcp = FastMCP("workspace", instructions="Read, write, and run things in the agent's workspace folder.")
@@ -106,7 +108,18 @@ def _sandboxed(command: str, network: str, cwd: Path | None = None, env: dict[st
     decision = check(command)
     if decision.verdict == REFUSE:
         raise NoSandbox(decision.reason)
-    return wrap(["/bin/bash", "-c", command], workspace_dir(), _documents(), env or _command_env(), network, cwd)
+    return wrap(["/bin/bash", "-c", command], workspace_dir(), _documents(), env or _command_env(), network, cwd,
+                _computed_copies())
+
+
+def _computed_copies() -> list[tuple[Path, Path]]:
+    """Workbooks LibreOffice computed at ingest, to read in place of their originals (ADR-058).
+    A failure here never stops a command: it reads the originals, as before."""
+    try:
+        return computed_copies(_documents())
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"computed workbook copies unavailable: {type(e).__name__}")
+        return []
 
 
 def _mock(tool: str, **fields) -> dict:

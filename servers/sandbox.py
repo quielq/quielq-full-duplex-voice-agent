@@ -55,7 +55,8 @@ def _mac_profile(root: Path, read_only: list[Path], network: Network) -> str:
     return "\n".join(rules)
 
 
-def _pi_args(root: Path, read_only: list[Path], network: Network) -> list[str]:
+def _pi_args(root: Path, read_only: list[Path], network: Network,
+             overlays: list[tuple[Path, Path]] = ()) -> list[str]:  # fmt: skip
     args = ["--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-ipc",
             "--unshare-uts", "--unshare-cgroup", "--clearenv", "--proc", "/proc", "--dev", "/dev",
             "--tmpfs", "/tmp", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
@@ -66,6 +67,9 @@ def _pi_args(root: Path, read_only: list[Path], network: Network) -> list[str]:
         args += ["--ro-bind-try", path, path]
     for path in read_only:
         args += ["--ro-bind", str(path), str(path)]
+    for original, copy in overlays:  # after the folder that holds it, so it mounts on top (ADR-058)
+        if any(original.is_relative_to(path) for path in read_only):
+            args += ["--ro-bind", str(copy), str(original)]
     args += ["--bind", str(root), str(root)]
     if network == "none":
         args.append("--unshare-net")
@@ -73,13 +77,15 @@ def _pi_args(root: Path, read_only: list[Path], network: Network) -> list[str]:
 
 
 def wrap(argv: list[str], root: Path, read_only: list[Path], env: dict[str, str], network: Network = "none",
-         cwd: Path | None = None) -> list[str]:
-    """``argv`` inside the sandbox. Raises NoSandbox when this machine has none."""
+         cwd: Path | None = None, overlays: list[tuple[Path, Path]] = ()) -> list[str]:
+    """``argv`` inside the sandbox. Raises NoSandbox when this machine has none. ``overlays`` are
+    (file, replacement) pairs: on the Pi each replacement is mounted read-only over a file inside
+    ``read_only``; sandbox-exec cannot remap a path, so the Mac ignores them."""
     root = root.resolve()
     read_only = [p.resolve() for p in read_only]
     if sys.platform == "darwin" and (tool := shutil.which("sandbox-exec")):
         return [tool, "-p", _mac_profile(root, read_only, network), *argv]
     if sys.platform == "linux" and (tool := shutil.which("bwrap")):
         pairs = [x for k, v in env.items() for x in ("--setenv", k, v)]
-        return [tool, *_pi_args(root, read_only, network), *pairs, "--chdir", str(cwd or root), *argv]
+        return [tool, *_pi_args(root, read_only, network, overlays), *pairs, "--chdir", str(cwd or root), *argv]
     raise NoSandbox("no sandbox on this machine, install bubblewrap")

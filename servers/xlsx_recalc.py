@@ -7,12 +7,18 @@ $ME3_DATA_DIR/xlsx_recalc, keyed by the file's content and the day, because form
 TODAY() change with the date, as they would in Excel.
 
 With no LibreOffice the original is read as it is, and the gap is logged.
+
+A command in the sandbox reads the computed copy too: on the Pi, ``computed_copies`` gives each
+workbook that has one, and the sandbox mounts the copy read-only over the original's path, so a
+server that opens $DOCUMENTS/.../file.xlsx sees the values (ADR-058). sandbox-exec on the Mac
+cannot remap a path, so there a command reads the original.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -55,14 +61,35 @@ def cache_dir() -> Path:
     return data_dir() / "xlsx_recalc"
 
 
+_digests: dict[tuple[str, int, int], str] = {}
+
+
+def _digest(path: Path) -> str:
+    """The content hash that names a cached copy, remembered while the file is unchanged."""
+    st = path.stat()
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    if key not in _digests:
+        _digests[key] = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    return _digests[key]
+
+
+def _note_source(digest: str, path: Path) -> None:
+    """The original's size beside its copy, so computed_copies hashes only likely matches."""
+    try:
+        (cache_dir() / f"{digest}.json").write_text(json.dumps({"size": path.stat().st_size}))
+    except OSError:
+        pass
+
+
 def recalculated(path: Path, today: dt.date | None = None) -> tuple[Path, str | None]:
     """The file to read, and the day its values were computed for (None: read as saved)."""
     if not needs_recalc(path):
         return path, None
     day = (today or dt.date.today()).isoformat()
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    digest = _digest(path)
     cached = cache_dir() / f"{digest}-{day}.xlsx"
     if cached.exists():
+        _note_source(digest, path)
         return cached, day
     command = soffice()
     if command is None:
@@ -89,8 +116,35 @@ def recalculated(path: Path, today: dt.date | None = None) -> tuple[Path, str | 
             logger.warning(f"{path.name}: LibreOffice wrote nothing; read as saved")
             return path, None
         shutil.move(str(out), cached)
+    _note_source(digest, path)
     for old in cache_dir().glob(f"{digest}-*.xlsx"):
         if old != cached:
             old.unlink(missing_ok=True)
     logger.info(f"{path.name}: recalculated with LibreOffice for {day}")
     return cached, day
+
+
+def computed_copies(roots: list[Path]) -> list[tuple[Path, Path]]:
+    """(original, computed copy) for each workbook under ``roots`` that has a copy, newest day first
+    found. Only cached copies count: this never starts LibreOffice, so a command never waits for it."""
+    folder = cache_dir()
+    if not folder.is_dir():
+        return []
+    by_size: dict[int, set[str]] = {}
+    for note in folder.glob("*.json"):
+        try:
+            by_size.setdefault(int(json.loads(note.read_text())["size"]), set()).add(note.stem)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    pairs: list[tuple[Path, Path]] = []
+    for root in roots:
+        for original in sorted(root.rglob("*.xlsx")) if root.is_dir() else []:
+            try:
+                if original.stat().st_size not in by_size or _digest(original) not in by_size[original.stat().st_size]:
+                    continue
+            except OSError:
+                continue
+            copies = sorted(folder.glob(f"{_digest(original)}-*.xlsx"))  # ISO days sort by date
+            if copies:
+                pairs.append((original.resolve(), copies[-1].resolve()))
+    return pairs

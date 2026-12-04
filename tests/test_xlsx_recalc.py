@@ -74,3 +74,26 @@ def test_libreoffice_fills_the_values(data):
 
     out, day = rc.recalculated(_book(data / "f.xlsx"))
     assert day and load_workbook(out, data_only=True).active["C2"].value == 7
+
+
+COPY_INTO_OUTDIR = ('out=""; prev=""; for a in "$@"; do [ "$prev" = "--outdir" ] && out="$a"; prev="$a"; '
+                    'last="$a"; done; mkdir -p "$out"; cp "$last" "$out/"\n')
+
+
+def test_computed_copies_pair_each_workbook_with_its_copy(data, monkeypatch):
+    """A command in the sandbox reads the computed copy in place of the original (ADR-058)."""
+    monkeypatch.setenv("ME3_SOFFICE", _fake_soffice(data, COPY_INTO_OUTDIR))
+    docs = data / "documents" / "me4"
+    docs.mkdir(parents=True)
+    assert rc.computed_copies([docs]) == []  # no cache yet
+    book = _book(docs / "store.xlsx")
+    _book(docs / "plain.xlsx", formula=False)  # saved values: never copied
+    copy, _ = rc.recalculated(book, today=dt.date(2026, 12, 4))
+    other = docs / "other.xlsx"  # the same size but other content: hashed, and not matched
+    raw = bytearray(book.read_bytes())
+    raw[-1] ^= 1  # one byte of the zip trailer
+    other.write_bytes(bytes(raw))
+    assert rc.computed_copies([docs]) == [(book.resolve(), copy.resolve())]
+    assert rc.computed_copies([data / "documents" / "customers"]) == []  # another scope, missing folder
+    book.write_bytes(book.read_bytes() + b"\0")  # changed since: its old copy no longer applies
+    assert rc.computed_copies([docs]) == []
