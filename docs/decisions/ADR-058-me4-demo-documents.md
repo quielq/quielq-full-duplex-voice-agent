@@ -59,7 +59,7 @@ Run `20261204-194554-anthropic`, the 38 questions, typed: **35 of 38**, $0.092. 
 - `na_sales_2025`: the answer was right ("no 2025 total") but offered the 30-day figure as well, and a reply with a number fails the "not found" rule. Counted as a miss.
 - `logic_fail_ai202`: the r6 miss again (only the direct prerequisite). r7 fixed it on the Mac once, so it is not reliable.
 - `uni_units`: the agent counted course rows itself (71) instead of quoting the 51 the curriculum states.
-- The Pi's `/usr/bin/python3`, which the sandbox runs, has no openpyxl, so a served page that reads a workbook fails to start there. Not a code change: Quiel installs `python3-openpyxl` from apt.
+- The Pi's `/usr/bin/python3`, which the sandbox runs, has no openpyxl, so a served page that reads a workbook fails to start there. Not a code change: `python3-openpyxl` 3.0.9 was installed from apt on Dec 4 at Quiel's request (with its dependencies `python3-et-xmlfile` and `python3-pytest`). Checked through `bwrap` as `serve` runs it: a server reading the 7-Eleven workbook from `DOCUMENTS` was ready in 1.0 s, loaded 1,555 products, and returned Coca-Cola Can 330ml at 45.43 for its barcode. Its formula columns (Total Qty, Item Status, Expiry Status) came back empty, as expected: the server reads the original file, not the recalculated copy.
 
 ## Alternatives
 
