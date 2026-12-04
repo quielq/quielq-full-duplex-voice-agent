@@ -17,6 +17,8 @@ The prices used are the ones in `configs/providers.yaml` (each line names its so
 
 The agent itself is cheap to run: one live voice session on the Pi costs about $0.40 to $0.90, almost all of it speech (Cartesia and Deepgram). A scripted ME4 question costs about $0.001 on Haiku 5.5.
 
+After the figures here were counted (Dec 4, evening), the ME4 demo-set runs added about $0.40: on the Mac two full runs and four reruns of one question (about $0.30 Haiku, $0.02 Tavily), and on the Pi one full run ($0.09).
+
 ## 1. Agent provider calls
 
 ### By ledger

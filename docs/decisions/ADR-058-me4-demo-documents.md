@@ -50,6 +50,17 @@ Two misses on the demo set were reasoning, not retrieval. The agent named a regi
 - The miss was the served page (a barcode lookup over 1,555 products). Four more tries: right in 3. Of the two misses over five tries, one tried to export the rows with a `bash` script, against r6, and the other wrote the server and then asked before a harmless `bash` check, which a spoken yes would have answered.
 - A server that reads a formula-only workbook with openpyxl gets empty computed columns, since it reads the original, not the recalculated copy. The barcode lookup needs only plain columns, so it is not hit; a page of reorder status from a server would be. Not fixed: the static page path (query_table, which reads the recalculated copy) covers the reorder report.
 
+## Results on the Pi (Dec 4, 2026)
+
+Branch `feat/me4-demo-documents` at `ffcbdc1`. Indexing the six files with `--replace` took 6.7 s, with both workbooks recalculated by LibreOffice 7.4. The figures checked by SQL match the Mac (64 stores open 24/7, stock value 2,727,742.23).
+
+Run `20261204-194554-anthropic`, the 38 questions, typed: **35 of 38**, $0.092. First audio p50 1.9 s, full reply p50 3.1 s and p90 8.5 s. The document was named in 34 of 38, and the document and place in 29. After the run the Pi was at 58.7 C, not throttled, with 7.3 GB of memory free.
+
+- `na_sales_2025`: the answer was right ("no 2025 total") but offered the 30-day figure as well, and a reply with a number fails the "not found" rule. Counted as a miss.
+- `logic_fail_ai202`: the r6 miss again (only the direct prerequisite). r7 fixed it on the Mac once, so it is not reliable.
+- `uni_units`: the agent counted course rows itself (71) instead of quoting the 51 the curriculum states.
+- The Pi's `/usr/bin/python3`, which the sandbox runs, has no openpyxl, so a served page that reads a workbook fails to start there. Not a code change: Quiel installs `python3-openpyxl` from apt.
+
 ## Alternatives
 
 - **Compute the formulas in Python** (the `formulas` or `pycel` packages). They cover a subset of Excel functions and add a dependency; LibreOffice is already on the Pi and computes what Excel would.
