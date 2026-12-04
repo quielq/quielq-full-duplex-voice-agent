@@ -119,14 +119,15 @@ For a real zip, `uv run python -m servers.doc_index --zip docs.zip --name me4 --
 
 ## Run it live
 
-Put your own keys in `.env` (start from `.env.example`), then follow `docs/quickstart-mac.md`. It takes you from the first live turn to building and publishing a site by voice. For the Pi, follow `docs/quickstart-pi.md`.
+Put your own keys in `.env` (start from `.env.example`), then follow `docs/quickstart-mac.md`. For the Pi, follow `docs/quickstart-pi.md`. The background for both is in `docs/quickstart-details.md`.
 
 ## Where to read next
 
 | Start here | |
 |---|---|
-| `docs/quickstart-mac.md` | Run it on a Mac, what to say, and what to do when something goes wrong |
-| `docs/quickstart-pi.md` | Set up the Pi, in order |
+| `docs/quickstart-mac.md` | The commands to run it on a Mac, and what to do when something goes wrong |
+| `docs/quickstart-pi.md` | The commands to run it on the Pi, including the ME4 agent |
+| `docs/quickstart-details.md` | What each switch does, keys, what to say, one-time setup, and what has run where |
 | `docs/live-demo.md` | Scripted demos, including build, publish and open |
 | `docs/me4-checking-day.md` | The ME4 day on the Pi, step by step |
 

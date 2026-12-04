@@ -143,7 +143,7 @@ The machine exercise asks for a real task, natural turns with no push-to-talk, a
    ```bash
    cd ~/quielq-full-duplex-voice-agent && ~/.local/bin/uv run python -m bench.doctor --quick
    ```
-3. On the Mac, on the same Wi-Fi, start the phone bridge for the real message at 2:20. Keep the Mac awake and Messages signed in. Get the Pi's address with `hostname -I` on the Pi, and check the link from the Pi as in `docs/quickstart-pi.md`, step 5:
+3. On the Mac, on the same Wi-Fi, start the phone bridge for the real message at 2:20. Keep the Mac awake and Messages signed in. Get the Pi's address with `hostname -I` on the Pi, and check the link from the Pi as in `docs/quickstart-details.md`, "Pi: real messages through the Mac":
    ```bash
    uv run --env-file .env python scripts/mac_phone_bridge.py --host 0.0.0.0 --allow-from <pi ip>
    ```

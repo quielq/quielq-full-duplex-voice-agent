@@ -40,7 +40,7 @@ ME3 is a hands-free, full-duplex, English-only voice agent for AI222 (UP Diliman
 
 ## Layout and commands
 
-Running the full agent on the Mac: `docs/quickstart-mac.md`. The Pi port order: `docs/quickstart-pi.md`.
+Running the agent: `docs/quickstart-mac.md` and `docs/quickstart-pi.md` (commands only); switches, one-time setup, and what has run where: `docs/quickstart-details.md`.
 
 ```
 harness/        bot.py (entry point), agents.py, fakes, providers, MCP clients, tool policy, addressing, recovery, waiting phrase, context_window.py (last 20 turns, ADR-047), owner.py and pronounce.py (ADR-050), event log, cost observer, audio I/O, ui.py and ui_page.html (robot face), timer_watch.py, delegate_watch.py
@@ -106,7 +106,7 @@ General tools (ADR-021, ADR-024): weather and fetch are real by default, and `se
 
 `open_in_browser` is the only tool that leaves the sandbox: one HTML file from the workspace, after a spoken yes, and a mock unless `ME3_WORKSPACE_LIVE=1` (ADR-026). Do not widen it to other file types or to command text without a new ADR.
 
-Messages and calls are mocks unless `ME3_TOOL_STAGES=comms=bridge`, which needs `scripts/mac_phone_bridge.py` running on the Mac, the bridge settings in `.env`, and `data/contacts.yaml`. Calls need a click on the Mac. Real iMessages went out from the Mac on Nov 6. The bridge cannot run on the Pi (it drives the macOS Messages app); the Pi reaches it over the LAN (`docs/quickstart-pi.md`, step 5), which has not run yet.
+Messages and calls are mocks unless `ME3_TOOL_STAGES=comms=bridge`, which needs `scripts/mac_phone_bridge.py` running on the Mac, the bridge settings in `.env`, and `data/contacts.yaml`. Calls need a click on the Mac. Real iMessages went out from the Mac on Nov 6. The bridge cannot run on the Pi (it drives the macOS Messages app); the Pi reaches it over the LAN (`docs/quickstart-details.md`, "Pi: real messages through the Mac"), which has not run yet.
 
 `publish_site` sends one workspace folder to the one GitHub Pages repo in `ME3_PAGES_REPO`, and is a mock unless `ME3_TOOL_STAGES=pages=github` (ADR-049). The server makes the API calls itself, so `git`, `gh` and `curl` stay refused in `bash`. `open_published_site` opens only a site this device published, by name, and is a mock unless `ME3_WORKSPACE_LIVE=1`. Do not let either take an address or a repo from the model.
 
