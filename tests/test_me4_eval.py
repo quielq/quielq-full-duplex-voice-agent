@@ -305,3 +305,23 @@ def test_serve_ok_wants_a_server_started_on_its_port_and_no_chores_for_the_user(
     assert not ev.serve_ok([wrote], "Open a terminal and run python3 server.py.")
     assert not ev.serve_ok([wrote, served], "To start it, open a terminal in the folder.")
     assert ev.score(_q("serve_build"), {"reply": "Ready.", "tool_calls": [wrote, served]})["answer"]
+
+
+# Demo set (Dec 4, ADR-058)
+
+def test_a_build_question_may_give_its_own_row_pattern(tmp_path):
+    page = tmp_path / "reorder" / "index.html"
+    page.parent.mkdir()
+    page.write_text('<script src="data.js"></script><input id=filter><script>function sortBy(){}</script>')
+    (page.parent / "data.js").write_text("const ROWS=[" + ",".join(f'"SE7-BEVR-{n:04d}"' for n in range(28)) + "]")
+    assert ev.page_check(tmp_path, since=0)["rows"] == 0  # no truck ids
+    got = ev.page_check(tmp_path, since=0, row_id=r"\bSE7-[A-Z]+-\d{4}\b")
+    assert got["rows"] == 28 and ev.build_ok({**_q("build"), "number": 28}, got)
+
+
+def test_a_ref_title_names_the_file_as_it_is_said():
+    path = "me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx"
+    said = "per the 7-Eleven store inventory workbook, Categories sheet"
+    assert not ev.file_named(path, said)  # nobody says "v2 no circular refs"
+    assert ev.file_named(path, said, "store inventory")
+    assert not ev.file_named(path, "per the branch directory", "store inventory")

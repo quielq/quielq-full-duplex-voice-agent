@@ -39,6 +39,7 @@ mcp.add_middleware(ToolCallLog("docs"))
 
 __all__ = ["CHUNK_CHARS", "OVERLAP_CHARS", "csv_rows"]
 SNIPPET_CHARS = 500
+LABEL_CHARS = 60  # a matching line shorter than this brings the line after it
 READ_CHARS = 12000  # one read_document page of plain text: the customer list fits in one
 ROW_PREVIEW_CHARS = 240
 TABLES_DESCRIBED = 20  # each table is read to describe it, so only the first few
@@ -87,13 +88,20 @@ def snippet(text: str, words: set[str]) -> str:
             scored.append((-hits, i, line))
     if not scored:
         return text[:SNIPPET_CHARS]
-    picked, size = [], 0
+    picked: dict[int, str] = {}
+    size = 0
     for _, i, line in sorted(scored):
-        if picked and size + len(line) > SNIPPET_CHARS:
-            break
-        picked.append((i, line[:SNIPPET_CHARS]))
-        size += len(line) + 1
-    return "\n".join(line for _, line in sorted(picked))  # back in document order
+        # A short match is usually a label, and its value is on the next line: an org chart's
+        # "Chancellor" over the name, a form's "Branch Manager:" over the person (Dec 4).
+        take = [i, i + 1] if len(line) < LABEL_CHARS and i + 1 < len(lines) else [i]
+        for j in take:
+            if j in picked:
+                continue
+            if picked and size + len(lines[j]) > SNIPPET_CHARS:
+                return "\n".join(picked[k] for k in sorted(picked))
+            picked[j] = lines[j][:SNIPPET_CHARS]
+            size += len(lines[j]) + 1
+    return "\n".join(picked[k] for k in sorted(picked))  # back in document order
 
 
 def section_at(chunk: str, found: str, before: str) -> str:

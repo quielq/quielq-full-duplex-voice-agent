@@ -404,18 +404,33 @@ def unzip(archive: Path, dest: Path, max_bytes: int = MAX_ZIP_BYTES) -> int:
     return written
 
 
+def archive_folder(folder: Path) -> Path:
+    """Move a documents folder aside, so files from an earlier zip cannot mix into a new one.
+    The fast pass then drops their index entries, since the files are gone. Nothing is deleted."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = data_dir() / "archive" / f"documents_{folder.name}_{stamp}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    folder.rename(target)
+    return target
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Unpack a document zip and run the fast pass (ADR-052).")
     ap.add_argument("--zip", type=Path, help="The zip to unpack into the documents folder")
     ap.add_argument("--name", default="me4", help="Folder under documents, the agent's scope")
     ap.add_argument("--procs", type=int, default=PARSE_PROCESSES)
-    ap.add_argument("--rebuild", action="store_true")
+    ap.add_argument("--rebuild", action="store_true", help="empty the whole index and index every folder again")
+    ap.add_argument("--replace", action="store_true",
+                    help="move the folder's old files to data/archive before unpacking the zip")
     ap.add_argument("--vision", type=int, nargs="?", const=-1, metavar="PAGES",
                     help="then read waiting pages with the vision stage (all, or the first PAGES); spends money when live")
     args = ap.parse_args()
     folder = documents_dir() / args.name
     t0 = time.monotonic()
     if args.zip:
+        if args.replace and folder.exists() and any(folder.iterdir()):
+            moved = archive_folder(folder)
+            print(f"moved the old {args.name} documents to {moved}", flush=True)
         n = unzip(args.zip, folder)
         print(f"unpacked {n} files into {folder} in {time.monotonic() - t0:.1f} s", flush=True)
     write_progress(running=True, files_done=0, files_total=0, vision_waiting=0)
@@ -423,7 +438,9 @@ def main() -> None:
     def line(done: int, total: int) -> None:
         print(f"\r{done}/{total} files, {time.monotonic() - t0:.1f} s", end="", flush=True)
 
-    result = fast_pass([folder], rebuild=args.rebuild, procs=args.procs, on_file=line)
+    # A rebuild empties the whole index, so it indexes every folder again, not only this one.
+    roots = [documents_dir()] if args.rebuild else [folder]
+    result = fast_pass(roots, rebuild=args.rebuild, procs=args.procs, on_file=line)
     with opened() as db:
         waiting = vision_waiting(db)
     print(f"\n{result} in {time.monotonic() - t0:.1f} s; {waiting} pages wait for the vision pass")

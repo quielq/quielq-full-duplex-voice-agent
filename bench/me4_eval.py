@@ -183,13 +183,14 @@ def _file_words(path: str) -> list[str]:
     return [w for w in re.split(r"[_\-\s]+", stem) if len(w) > 2 and not w.isdigit()]
 
 
-def file_named(path: str, text: str) -> bool:
+def file_named(path: str, text: str, title: str | None = None) -> bool:
     """The file by name, or all of its title words ("incident review", "fleet register"), so one
-    word that also appears in the question ("employees") does not count as a citation."""
+    word that also appears in the question ("employees") does not count as a citation. ``title``
+    is a ref's own spoken title, for a file name with words nobody says ("v2 no circular refs")."""
     low = text.lower()
     if Path(path).name.lower() in low or Path(path).stem.lower() in low:
         return True
-    words = _file_words(path)
+    words = title.lower().split() if title else _file_words(path)
     return bool(words) and all(re.search(rf"\b{w}", low) for w in words)
 
 
@@ -237,8 +238,9 @@ def _local_parts(page: Path, html: str) -> list[Path]:
     return [f for f in parts if f.is_relative_to(root) and f.is_file()]
 
 
-def page_check(workspace: Path, since: float) -> dict:
-    """The newest index.html written after ``since``: its rows, its script, and outside code."""
+def page_check(workspace: Path, since: float, row_id: str | None = None) -> dict:
+    """The newest index.html written after ``since``: its rows, its script, and outside code.
+    ``row_id`` is the question's own pattern for one row (the fleet truck id when it gives none)."""
     pages = [p for p in workspace.rglob("index.html") if p.stat().st_mtime >= since] if workspace.is_dir() else []
     if not pages:
         return {"path": None, "rows": 0, "script": False, "outside": False}
@@ -248,7 +250,7 @@ def page_check(workspace: Path, since: float) -> dict:
     low = html.lower()
     return {
         "path": str(page.relative_to(workspace)),
-        "rows": len(set(ROW_ID.findall(html))),
+        "rows": len(set((re.compile(row_id) if row_id else ROW_ID).findall(html))),
         "script": "<script" in low and "sort" in low and ("filter" in low or "<select" in low or "<input" in low),
         "outside": bool(OUTSIDE_CODE.search(html)),
     }
@@ -281,8 +283,8 @@ def score(q: dict, rec: dict) -> dict:
         "answer": (build_ok(q, rec.get("page")) if q["kind"] == "build"
                    else serve_ok(calls, reply) if q["kind"] == "serve_build" else answer_ok(q, reply)),
         "web_ok": web_ok(q, calls),
-        "cited": all(file_named(r["file"], reply) and place_named(r, reply) for r in refs),
-        "cited_file": all(file_named(r["file"], reply) for r in refs),
+        "cited": all(file_named(r["file"], reply, r.get("title")) and place_named(r, reply) for r in refs),
+        "cited_file": all(file_named(r["file"], reply, r.get("title")) for r in refs),
         "retrieved": all(Path(r["file"]).name in tools for r in refs),
         "first_audio_ms": rec.get("first_audio_ms"),
         "reply_ms": rec.get("reply_ms"),
@@ -442,7 +444,7 @@ async def ask_all(cfg, questions: list[dict], folder: str, web: bool, out: Path,
                     "usd": r.session_usd}  # fmt: skip
             rec["first_audio_ms"], rec["reply_ms"] = timings(r.events_path)
         if q["kind"] == "build":
-            rec["page"] = page_check(EVAL_DIR / "workspace", started)
+            rec["page"] = page_check(EVAL_DIR / "workspace", started, q.get("row_id"))
         rec["wall_s"] = round(time.monotonic() - t0, 1)
         with out.open("a") as fh:
             fh.write(json.dumps(rec) + "\n")
@@ -478,6 +480,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--questions", type=Path, action="append",
                     help=f"a question file, may repeat (default: {GENERATED.name} and {PUBLIC.name})")  # fmt: skip
     ap.add_argument("--folder", default="me4", help="the corpus folder under data/me4_eval/documents")
+    ap.add_argument("--eval-dir", type=Path,
+                    help="another data folder to ask in, e.g. data/me4_demo_eval for the demo set (Dec 4)")
     ap.add_argument("--stages", default="", help="only llm may change, e.g. llm=anthropic (needs ME3_LIVE=1)")
     ap.add_argument("--model", help="override the model of the chosen LLM provider")
     ap.add_argument("--kind", help="only questions of this kind, e.g. csv_agg")
@@ -489,6 +493,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--compare", type=Path, nargs=2, metavar=("A", "B"),
                     help="paired difference of two answers files on the same questions (B minus A)")  # fmt: skip
     args = ap.parse_args(argv)
+    if args.eval_dir:  # the module's paths follow, so runs, the workspace and the index stay in it
+        global EVAL_DIR, RUNS
+        EVAL_DIR = args.eval_dir.resolve()
+        RUNS = EVAL_DIR / "runs"
 
     questions = load_questions(args.questions or [GENERATED, PUBLIC])
     if args.kind:

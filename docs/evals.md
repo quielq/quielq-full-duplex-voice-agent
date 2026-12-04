@@ -157,6 +157,14 @@ Each card uses the sections the eval card proposals share.
   - text input, so no speech recognition errors;
   - Mac only so far.
 
+### ME4 demo questions (`bench/me4_cases/demo_questions.yaml`, ADR-058)
+
+- **Purpose:** whether the agent answers what a checker might ask about the real demo documents, before the day.
+- **Data:** 38 questions over the six demo files, in ten kinds (inventory, branches, org chart, curriculum, logic, two documents, documents plus web, a static page, a served page, unanswerable). Gold answers computed with SQL over the recalculated workbooks or read from the PDF and docx text. The expiry questions are left out, since TODAY() moves them.
+- **Method:** `bench.me4_eval --eval-dir data/me4_demo_eval --questions bench/me4_cases/demo_questions.yaml`, the same pipeline and grader as above, on a separate copy of the files. A build question may give its own `row_id` pattern.
+- **Results:** in ADR-058.
+- **Limits:** 38 questions, one trial each, gold written in house by the same person who fixed the misses, so it is a checklist more than a held-out test.
+
 ### Retrieval bench (`bench/retrieval_bench.py`)
 
 - **Purpose:** whether search puts the right file and page in front of the agent, without paying for an LLM.

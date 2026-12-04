@@ -378,3 +378,52 @@ def test_a_large_csv_streams_into_sql_and_only_a_sample_is_searched(tmp_path, mo
     doc_tables.write_file(big, units[0].tables)
     out = doc_tables.query("SELECT count(*), sum(trucks) FROM trips", lambda p: True)
     assert out["rows"] == [[5001, sum(range(5000))]]  # the stray "n/a" stays as text, not a lost row
+
+
+def test_replace_archives_the_old_folder_and_its_entries_go(data):
+    """A new zip with --replace: the practice files move to data/archive and leave the index (Dec 4)."""
+    folder = data / "documents" / "me4"
+    assert doc_index.fast_pass([folder])["total_files"] > 1
+    moved = doc_index.archive_folder(folder)
+    assert moved.parent == data / "archive" and moved.name.startswith("documents_me4_") and not folder.exists()
+    new = data / "new.zip"
+    new.write_bytes(make_zip({"me4/notes.md": b"the demo set"}))
+    assert doc_index.unzip(new, folder) == 1
+    result = doc_index.fast_pass([folder])
+    assert result["total_files"] == 1
+    assert any(moved.rglob("*.pdf"))  # nothing deleted
+
+
+# Fixes from the demo-set run (Dec 4)
+
+def test_a_short_matching_line_brings_the_value_under_it():
+    """An org chart puts the title on one line and the name on the next."""
+    from servers.tasks.docs.server import snippet
+
+    chart = "Organizational Chart\nChancellor\nDr. Amara V. Reyes - Ph.D. (MIT)\nDean, School of Engineering\nDr. Omar N. Villanueva"
+    assert "Amara" in snippet(chart, {"chancellor"})
+    rows = "\n".join(f"SKU-{i},Product {i} with a long descriptive name,Beverages,{i}.50,in stock" for i in range(30))
+    assert snippet(rows, {"sku"}).count("\n") < 10  # long rows stand alone and fill the budget
+
+
+def test_a_total_row_stays_out_of_sql():
+    from servers.documents import as_table
+
+    t = as_table("table 1", [["Island", "Branches"], ["Luzon", "48"], ["Visayas", "26"], ["TOTAL", "74"]])
+    assert t.rows == [["Luzon", "48"], ["Visayas", "26"]]
+    kpis = as_table("sheet Dashboard", [["k", "v"], ["Total SKUs", "1555"], ["Grand total:", "9"]])
+    assert kpis.rows == [["Total SKUs", "1555"]]  # a named figure is data, a bare total is not
+
+
+def test_rebuild_indexes_every_folder_again(data, monkeypatch):
+    """--rebuild empties the whole index, so it must not leave other agents' folders out (Dec 4)."""
+    import sys
+
+    other = data / "documents" / "customers"
+    other.mkdir(parents=True)
+    (other / "list.md").write_text("Mayon Builders is managed by Ana Cruz.")
+    monkeypatch.setattr(sys, "argv", ["doc_index", "--name", "me4", "--rebuild"])
+    doc_index.main()
+    with doc_index.opened() as db:
+        paths = {r[0] for r in db.execute("SELECT DISTINCT path FROM chunks")}
+    assert any("customers/list.md" in p for p in paths) and any("/me4/" in p for p in paths)
