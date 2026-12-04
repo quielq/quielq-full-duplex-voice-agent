@@ -13,7 +13,7 @@ Each folder of `data/` has a `README.txt` saying what it is for, except `documen
 | `me4_demo_source/` | The ME4 demo files exactly as given: `me4.zip` and the unzipped `me4/`. Never edited; `documents/me4` is unpacked from the zip. | you, by hand |
 | `me4_demo_eval/` | A separate copy of the demo files, its own index and workspace, and eval runs (`runs/`), for the demo question set. | `bench.me4_eval --eval-dir data/me4_demo_eval` |
 | `me4_eval/` | The ME4 practice corpus (fictional), its gold questions, eval runs, and its own workspace with earlier runs in `workspace_archive/`. | `bench.me4_eval`, `bench.retrieval_bench`, `bench.me4_corpus` |
-| `xlsx_recalc/` | Recalculated copies of workbooks whose formulas had no saved values, named `<content hash>-<day>.xlsx`. A cache: safe to delete. | `servers/xlsx_recalc.py` at ingest (ADR-058) |
+| `xlsx_recalc/` | Recalculated copies of workbooks whose formulas had no saved values, named `<content hash>-<day>.xlsx`, each with a `<content hash>.json` note of the original's size. The Pi sandbox mounts a copy over its original for `bash` and `serve`. A cache: safe to delete, then index again. | `servers/xlsx_recalc.py` at ingest (ADR-058) |
 | `latency_bench/` | Synthetic clips and state for the latency bench. No recordings of people. | `bench.latency_bench` (ADR-036) |
 | `agents/` | `active.json` (the agent picked on the face, the model per agent) and builder-made agents. | `harness/agents.py`, the face (ADR-039, ADR-040) |
 | `archive/` | Old material kept for reference, never read by an agent: the practice copy that sat in `documents/me4`, the 1 GB ingest stress corpus, earlier workspaces, owner-name TTS probe clips, and folders moved aside by `doc_index --replace`. | nothing; see its README |
