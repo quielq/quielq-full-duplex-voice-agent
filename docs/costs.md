@@ -3,7 +3,7 @@
 Two kinds of spend:
 
 1. **The agent's own provider calls** (speech to text, the LLM, text to speech, vision, web search). Every one goes through `bench/cost_ledger.py`, so the ledgers are a complete record. They price calls at list price, which is not always what was billed (free tiers and credits, below).
-2. **Building it**: the Claude Code sessions that wrote the code, ran the tests and ran the evals. These are covered by a subscription, so the figure here is what the same tokens would cost on the API, estimated from the session logs.
+2. **Building it**: the Claude Code sessions that wrote the code, ran the tests and ran the evals. Claude Code ran on a **Claude Pro subscription**, so the real expense is the monthly Pro fee. The token figure in section 2 is only what the same work would have cost on the API, estimated from the session logs, and was never billed.
 
 The prices used are the ones in `configs/providers.yaml` (each line names its source and date) and, for Claude Code, the Claude API list prices of Nov 2026.
 
@@ -12,7 +12,8 @@ The prices used are the ones in `configs/providers.yaml` (each line names its so
 | | Amount (USD) | Basis |
 |---|---:|---|
 | Agent provider calls, list price | 17.08 | three ledgers, every paid call |
-| Building it with Claude Code, API-equivalent | about 415 | tokens in 66 sessions, not billed per token |
+| Building it with Claude Code, real expense | Claude Pro fee, see section 3 | the subscription is what was paid |
+| Building it with Claude Code, API-equivalent | about 424 | tokens in 69 sessions; not an expense, for scale only |
 | Subscriptions and top-ups actually paid | see the table below | Quiel to confirm the amounts marked "to confirm" |
 
 The agent itself is cheap to run: one live voice session on the Pi costs about $0.40 to $0.90, almost all of it speech (Cartesia and Deepgram). A scripted ME4 question costs about $0.001 on Haiku 5.5.
@@ -68,24 +69,37 @@ Tokens across all LLM stages: about 38M input (most of it cache reads at a tenth
 
 ## 2. Building it with Claude Code
 
-Counted from this project's Claude Code session logs (`~/.claude/projects/*full-duplex*`, 66 sessions and their subagents, Oct 21 to Dec 4, 2026), each response counted once:
+**This is not the actual expense.** Claude Code ran on a Claude Pro subscription, so what was paid is the Pro fee in section 3. The figures below are what the same tokens would cost at API prices, to show the scale of the work. They are separate from the agent's own API calls in section 1, which went through the project's API keys and the cost ledger; Claude Code never used those keys.
 
-| Model | Responses | Input | Cache read | Cache write | Output | API price (USD) |
+Counted from this project's Claude Code session logs only (`~/.claude/projects/*full-duplex*`: the repo folder, its six worktrees, and the first setup folder; 69 session files and 3 subagent files, Oct 21 to Dec 4, 2026), each response counted once. Other projects are not included.
+
+By model:
+
+| Model | Responses | Input | Cache read | Cache write | Output | API-equivalent (USD) |
 |---|---:|---:|---:|---:|---:|---:|
-| Claude Opus 5.5 | 4,836 | 11K | 933.2M | 17.6M | 3.93M | about 406 |
-| Claude Fable 5.2 | 60 | under 1K | 11.8M | 0.26M | 0.07M | about 9 |
-| Claude Haiku 5.5 | 8 | under 1K | 0.04M | 0.05M | 0.01M | under 0.05 |
-| **Total** | **4,904** | | **945M** | **17.9M** | **4.0M** | **about 415** |
+| Claude Opus 5.5 | 4,940 | 11K | 954M | 18.0M | 4.00M | about 415 |
+| Claude Fable 5.2 | 60 | under 1K | 12M | 0.3M | 0.07M | about 9 |
+| Claude Haiku 5.5 | 8 | under 1K | about 0 | 0.1M | 0.01M | under 0.05 |
+| **Total** | **5,008** | | **966M** | **18.4M** | **4.1M** | **about 424** |
+
+By phase:
+
+| Phase | Responses | Cache read | Cache write | Output | API-equivalent (USD) |
+|---|---:|---:|---:|---:|---:|
+| ME3 (Oct 21 to Nov 30) | 4,006 | 759M | 14.6M | 3.4M | about 341 |
+| ME4 (Dec 1 to 4) | 1,002 | 207M | 3.7M | 0.7M | about 84 |
+
+Nearly all of it was the main conversation; subagents used 8 responses and almost no tokens. About 85 percent of the dollar figure is cache reads.
 
 Prices: Opus 5.5 $4 input, $20 output, $0.20 cache read; Fable 5.2 $8, $40, $0.20 per million tokens. Cache writes are counted at the one-hour rate (twice the input price), which Claude Code uses; at the five-minute rate the total would be about $360. Almost all of it is cache reads: each turn re-reads the conversation so far, which is why long sessions cost more than their output.
 
-These tokens were not billed one by one. They are covered by the Claude subscription below, and the figure only shows what the same work would cost on the API.
+Against the Pro fee of $60 for three months, the API-equivalent figure is roughly seven times what was paid.
 
 ## 3. Subscriptions and top-ups
 
 | Service | Plan or top-up | Used for | Amount |
 |---|---|---|---|
-| Claude (claude.ai) | Quiel's plan, to confirm | Claude Code: all development | to confirm |
+| Claude (claude.ai) | Claude Pro, $20 a month (confirmed by Quiel), Oct to Dec 2026 | Claude Code: all development | $60 for three months |
 | Cartesia | Pro, about $5 a month, 100K characters a month | text to speech (ADR-015) | to confirm months paid |
 | OpenRouter | $20 credit, Nov 4, 2026 | model comparison, Sonnet run, judge | $20 plus fee |
 | Anthropic API | prepaid credit, to confirm | Haiku 5.5 live LLM, vision | to confirm |
@@ -103,4 +117,4 @@ uv run python -m bench.cost_ledger                    # today's spend per provid
 scp raspberrypi.local:quielq-full-duplex-voice-agent/data/cost_ledger.jsonl /tmp/pi_cost_ledger.jsonl
 ```
 
-Then add the Pi's ledger to the Mac's two and sum by provider and kind. The Claude Code figure comes from the `usage` field of each assistant message in the session logs.
+Then add the Pi's ledger to the Mac's two and sum by provider and kind. The Claude Code figure comes from the `usage` field of each assistant message in the session logs, counted once per message id, priced at API list prices; it is a scale estimate, not a bill.
