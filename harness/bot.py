@@ -88,6 +88,30 @@ from harness.timer_watch import TimerWatch
 from harness.tool_policy import PolicyGate, ToolPolicy
 from harness.ui import UiServer, UiState
 
+# What each switch turns on, for the startup line (ADR-059): a mock publish was mistaken for a real
+# one on Dec 4 because nothing said publishing was off.
+TOOL_SWITCHES = {
+    "pages": ("github", "publish_site"),
+    "search": ("tavily", "web search"),
+    "comms": ("bridge", "messages and calls"),
+    "delegate": ("anthropic", "background tasks"),
+    "vision": ("anthropic", "reading scanned pages"),
+}
+
+
+def switched_off() -> list[str]:
+    """The tools that answer as mocks or fakes this run, in plain words."""
+    from servers.common import tool_stage
+
+    now = {stage: tool_stage(stage) for stage in TOOL_SWITCHES}
+    now = {stage: "off" if value is False else value for stage, value in now.items()}  # YAML reads off as False
+    off = [f"{what} ({stage}={now[stage]}, needs {stage}={on})"
+           for stage, (on, what) in TOOL_SWITCHES.items() if now[stage] != on]  # fmt: skip
+    if os.environ.get("ME3_WORKSPACE_LIVE") != "1":
+        off.append("bash, serve and opening pages (needs ME3_WORKSPACE_LIVE=1)")
+    return off
+
+
 # Bump PROMPT_VERSION whenever the system prompt or agents.DOCUMENT_PROMPT changes; run_start logs it.
 # v1 (Nov 6, 2026): the agent is named VIA, written in mixed case; text otherwise as in ADR-046.
 # v2 (Nov 6, 2026): the name is written in capitals, VIA, an acronym of voice input agent.
@@ -351,7 +375,10 @@ async def run_bot(
         await worker.stop_when_done()
 
     cost_obs = CostObserver(ledger, cfg.providers, log.run_id, on_cap_reached)
-    log.emit("run_start", profile=cfg.name, input=input_mode, mcp=mcp_transport,
+    off = switched_off()
+    if off:
+        logger.warning("switched off this run, so these only pretend: " + "; ".join(off))
+    log.emit("run_start", mocks=off, profile=cfg.name, input=input_mode, mcp=mcp_transport,
              stages=cfg.providers["stages"], barge_in=cfg.profile["barge_in"]["mode"],
              addressing=cfg.profile["addressing"]["enabled"],
              prompt_version=PROMPT_VERSION, keep_turns=cfg.profile.get("context", {}).get("keep_turns", 0),

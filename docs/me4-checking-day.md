@@ -35,10 +35,10 @@ The course gave the demo documents on Dec 4, 2026: `me4.zip`, six fictional file
 3. Start the bot with the ME4 agent. Questions can start straight away.
 
    ```
-   ME3_TOOL_STAGES=vision=anthropic uv run python -m harness.bot --profile pi --agent me4 --stages stt=deepgram_flux,llm=anthropic,tts=cartesia --echo-cancel --ui
+   ME3_WORKSPACE_LIVE=1 ME3_TOOL_STAGES=vision=anthropic,pages=github uv run python -m harness.bot --profile pi --agent me4 --stages stt=deepgram_flux,llm=anthropic,tts=cartesia --echo-cancel --ui
    ```
 
-   Add `search=tavily` to `ME3_TOOL_STAGES` (comma separated) only once Quiel has approved it.
+   Add `search=tavily` to `ME3_TOOL_STAGES` (comma separated) only once Quiel has approved it. `pages=github` publishes to the repo in `ME3_PAGES_REPO` after a spoken yes, and the reply gives the link; without it publishing is a mock and the agent says so. `ME3_WORKSPACE_LIVE=1` lets it open pages on the display. The startup log line "switched off this run" lists what is still a mock.
 
 4. Scanned pages and picture slides are read in the background under the vision cap. A question that lands on a page still waiting has that page read first, in a few seconds.
 5. If the room is noisy or the microphone fails, open the Chat tab on the face and type the question. A typed line is the same turn as a spoken one.
