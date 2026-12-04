@@ -161,7 +161,8 @@ def test_size_and_count_limits_hold(live, monkeypatch):
 
 
 @pytest.mark.parametrize(("status", "error"), [
-    ({"/git/ref/": 409}, "is empty"), ({"/git/blobs": 403}, "refused the token"), ({"/git/refs/": 422}, "changed"),
+    ({"/git/ref/": 409}, "is empty"), ({"/git/blobs": 403}, "may not write to"), ({"/git/refs/": 422}, "changed"),
+    ({"/git/ref/": 401}, "invalid or expired"),
 ])  # fmt: skip
 def test_github_errors_are_spoken_without_the_token(live, status, error):
     live.status = status

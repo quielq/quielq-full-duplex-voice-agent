@@ -817,8 +817,13 @@ class _GitHub:
             r = self._http.request(method, self._base + path, **kw)
         except httpx.HTTPError as e:
             raise PagesError(f"GitHub did not answer: {e.__class__.__name__}") from None
-        if r.status_code in (401, 403):
-            raise PagesError(f"GitHub refused the token for {self.repo}. It needs Contents read and write")
+        # 401 and 403 mean different fixes: on Dec 4 a dead token was reported as a missing scope.
+        if r.status_code == 401:
+            raise PagesError("GitHub says the publishing token is invalid or expired, so nothing was "
+                             "published. A new token goes in ME3_PAGES_TOKEN in .env")
+        if r.status_code == 403:
+            raise PagesError(f"GitHub says the publishing token may not write to {self.repo}, so nothing "
+                             "was published. The token needs Contents read and write on that repo")
         if r.status_code == 404 and path == "":
             raise PagesError(f"there is no repo {self.repo} that the token can reach")
         if r.status_code == 409:

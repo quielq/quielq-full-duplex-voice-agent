@@ -96,9 +96,10 @@ MOCK_NOTE = (
 )
 # A failure after a yes reaches the model, so it can say why instead of guessing (ADR-059).
 FAILED_NOTE = (
-    "(Automatic note, not from the user: {tool} was tried after the user's yes and failed. It is not "
-    "waiting for a yes, and another yes will not help. Its tool result above has the error. Tell the "
-    "user in one short sentence what went wrong, from that result, and do not call a tool.)"
+    "(Automatic note, not from the user: the user said yes, so {tool} ran, and it failed. It does "
+    "not need a confirmation, and another yes will not help. The reason is the error in the result "
+    "field of its tool result above. Tell the user in one short sentence that it failed and that "
+    "reason in plain words, and do not call a tool.)"
 )
 RESULT_NOTE_PREFIX = RESULT_NOTE.split("{tool}")[0]
 assert MOCK_NOTE.startswith(RESULT_NOTE_PREFIX) and FAILED_NOTE.startswith(RESULT_NOTE_PREFIX)

@@ -55,3 +55,16 @@ Run `20261204-224540-f9e795` was the first live voice session with the `me4` age
 - Run `20261204-224540-f9e795`, Pi, Dec 4, 2026 (event log on the Pi, not in git).
 - Pipecat 1.13.0, `pipecat/services/anthropic/llm.py`, `_handle_stop_reason`: logs "response incomplete, the model stopped for ..." for any stop other than `end_turn`, `tool_use` or `stop_sequence`. Read from the installed package.
 - Anthropic Messages API, stop reasons: https://docs.anthropic.com/en/api/handling-stop-reasons
+
+## Second Pi run (Dec 4, 2026, run `20261204-233933-36c59b`)
+
+The yes now reached the policy and `publish_site` ran twice, but GitHub refused it both times. The Pi's `ME3_PAGES_TOKEN` was an old token (`401 Bad credentials`), while the Mac had a new one. The server reported every 401 and 403 as "It needs Contents read and write", which pointed at the wrong fix. The agent then told Quiel the publish "needed confirmation", even though `FAILED_NOTE` reached it.
+
+A live text-mode probe on Haiku 5.5 with a refused token ($0.0006) explained the failure correctly. A fake voice run showed that after the yes, the tool message held `status: failed` and the error. So the mistake on the Pi was the model's reading, not a missing write-back.
+
+Changes, approved by Quiel ("I think the agent needs to be able to say properly why it didn't work"):
+
+- The server says what GitHub said. A 401 is an invalid or expired token, so make a new one. A 403 is a token that may not write to the repo.
+- `FAILED_NOTE` says the user already said yes, so the tool ran and needs no confirmation, and that the reason is the error in its result field.
+- `bench.doctor` (the network section) reads the publish repo with the token: one GET, nothing written. It fails on an invalid token, on a repo the token cannot see, or on a token that cannot write, and shows the token's expiry date.
+- The Pi's `.env` now matches the Mac's, except its own phone bridge address. The old file is kept as `.env.bak-dec4`.
