@@ -91,6 +91,27 @@ Haiku 5.5, prompt r4, Tavily search, all 78 questions (run `20261203-094508-anth
   - Before writing the server it also tried a Python heredoc in `bash` (refused as too complex) and paged through `query_table` twice. That cost time, not correctness, and is left for now.
 - **Misses:** two questions on the 908-page scanned 1905 report (which annual report it is, and where the Cebu report starts), as on earlier runs.
 
+## Live run of prompt r5 (Dec 4, 2026)
+
+Haiku 5.5, prompt r5, Tavily search, all 78 questions (run `20261204-183010-anthropic`, $0.065).
+
+- **Answers:** 75 of 78, with 65 cited. Paired against r4: answers one better and two worse, citations +2.6 points (95 percent interval -8.5 to +13.7). First audio p50 1.9 s, 62 ms slower than r4.
+- **Better:** `scan_cebu_page`, missed on every earlier run.
+- **`unanswerable_51` is a grader miss.** The reply says "Nothing in the company's documents mentions fourth quarter 2026 revenue" and "found no fourth quarter 2026 revenue figure", which is the right answer, but `NOT_FOUND` has no "nothing" and no "found no".
+- **`serve_build_56` is a real regression.** The eval workspace still held r4's `shipment-lookup` (with the wrong CSV path), and r5 looked at it as asked, then chose a static page and asked to copy the CSV with `bash`. To rule out that leftover, the projects were moved to `data/me4_eval_workspace_before_r5` and the question asked three more times on an empty workspace (runs `20261204-183802`, `-183818`, `-183831`, $0.011): all three missed. Each time the agent tried to turn the 20,000 rows into a data file with an inline Python script in `bash` (a heredoc, `python3 -c`, or an absolute documents path), the command policy refused it, and the agent gave up, asked the user to choose, or started `http.server` with a placeholder. r4 instead wrote `server.py` with `write_file` and started it with `serve`. r5's line about documents coming from `$DOCUMENTS` seems to pull the agent towards scripting in `bash`.
+- **The eval does not reset the workspace** between runs, so a project from an earlier run changes later answers.
+
+## Prompt r6 and a check before serve asks (Dec 4, 2026)
+
+Quiel approved the fix ("Yes, fix it"):
+
+- **Prompt r6.** A static page copies up to about 500 rows. Past that, or for an API, the agent never copies or exports the rows: it writes one server file with `write_file` that reads the document itself under the `DOCUMENTS` environment variable, at the path `list_tables` or `list_documents` gives, and listens on 127.0.0.1 at the `PORT` environment variable. `bash` runs only simple commands and never builds data with inline code. The prompt names the variables in words, not as `$DOCUMENTS`, which read like a shell instruction.
+- **`serve` refuses a script that is not written yet, before anyone is asked.** Five live r6 runs all chose a server, but four called `serve` on `server.py` before writing it, so the device would ask the user to start a missing file. `missing_script` in `harness/tool_policy.py` reads the command (following `cd`), and a relative `.py`, `.js`, `.mjs`, `.cjs`, or `.sh` file that is not in the workspace yet returns `blocked` with "write the file with write_file first", logged as `denied_missing_script`. Paths with `$` or absolute paths are left to the sandbox and the command policy.
+- **The eval starts with an empty workspace.** `fresh_workspace` in `bench/me4_eval.py` moves what earlier runs left to `data/me4_eval/workspace_archive/<run>`, and deletes nothing. The r4 projects are in `data/me4_eval_workspace_before_r5`.
+- **The grader** takes "nothing in the documents" and "found no" as a plain no. Rescored with no spend, the r5 run is 76 of 78.
+
+Five live r6 runs of `serve_build_56` with the check (runs `20261204-185332` to `-185535`, $0.030): 5 of 5 right. The check fired in three of them, and each time the agent wrote the files and called `serve` again in the same reply. The last server, started by hand outside the sandbox, served its page and returned the right row for `BF-100004` from `api/shipments/<id>`, a relative path. The other 77 questions have not run on r6.
+
 ## Sources
 
 - macOS `lsof` options `-iTCP:<port> -sTCP:LISTEN -t`, and `ps -o pid=,ppid=`: the installed man pages, checked Dec 3, 2026.
