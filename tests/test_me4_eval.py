@@ -220,6 +220,21 @@ def test_spoken_forms_a_careful_reply_uses():
     assert ev.words_to_numbers("That is seven. Seven trucks") == [7, 7]  # a full stop still ends a number
     assert ev.NOT_FOUND.search("The documents don't give a dental benefit cap for employees.")
     assert not ev.NOT_FOUND.search("The documents give a cap of five thousand pesos.")
+    # r5's way of saying it, Dec 4 (unanswerable_51)
+    assert ev.NOT_FOUND.search("Nothing in the company's documents mentions fourth quarter 2026 revenue.")
+    assert ev.NOT_FOUND.search("I checked and found no fourth quarter 2026 revenue figure.")
+
+
+def test_fresh_workspace_moves_earlier_projects_aside(tmp_path):
+    ws, archive = tmp_path / "workspace", tmp_path / "archive" / "run1"
+    (ws / ".versions").mkdir(parents=True)
+    (ws / "shipment-lookup").mkdir()
+    (ws / "shipment-lookup" / "server.py").write_text("print(1)")
+    (ws / ".services").mkdir()
+    assert ev.fresh_workspace(ws, archive) == archive
+    assert sorted(p.name for p in ws.iterdir()) == [".versions"]
+    assert (archive / "shipment-lookup" / "server.py").read_text() == "print(1)"
+    assert ev.fresh_workspace(ws, tmp_path / "archive" / "run2") is None  # nothing left to move
 
 
 # Which source, and pages it builds (ADR-056)

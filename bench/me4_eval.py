@@ -57,10 +57,12 @@ PUBLIC = REPO_ROOT / "bench" / "me4_cases" / "public_questions.yaml"  # hand-che
 RUNS = EVAL_DIR / "runs"
 
 NOT_FOUND = re.compile(
-    r"\b(not|no|isn't|aren't|doesn't|don't|couldn't|cannot|can't)\b[^.]{0,60}"
+    r"\b(not|no|nothing|isn't|aren't|doesn't|don't|couldn't|cannot|can't)\b[^.]{0,60}"
     r"\b(document|documents|files|mention|cover|covered|find|found|information|say|listed)\b"
     # "The documents don't give a dental cap": the documents first, then the negation (Dec 2)
-    r"|\b(documents|files)\b[^.]{0,20}\b(don't|do not|doesn't|does not)\s+(have|give|name|mention|list|say|cover|show|include)\b",
+    r"|\b(documents|files)\b[^.]{0,20}\b(don't|do not|doesn't|does not)\s+(have|give|name|mention|list|say|cover|show|include)\b"
+    # "I checked the documents and found no fourth quarter figure" (Dec 4)
+    r"|\bfound no\b",
     re.IGNORECASE,
 )
 # The document agent's own way of saying it has no answer. A reply that says it never counts as
@@ -408,8 +410,23 @@ def eval_agent(folder: str, web: bool, kind: str = "me4") -> tuple[Agent | None,
     return agent, {"docs": TASK_SERVERS["docs"]}
 
 
+def fresh_workspace(workspace: Path, archive: Path) -> Path | None:
+    """Move what earlier runs left in the eval workspace to ``archive``, so a project from one run
+    cannot change another run's answers (ADR-057, Dec 4). Nothing is deleted; ``.versions`` stays."""
+    left = [p for p in workspace.iterdir() if p.name != ".versions"] if workspace.is_dir() else []
+    if not left:
+        return None
+    archive.mkdir(parents=True, exist_ok=True)
+    for p in left:
+        p.rename(archive / p.name)
+    return archive
+
+
 async def ask_all(cfg, questions: list[dict], folder: str, web: bool, out: Path, kind: str = "me4") -> list[dict]:
     rows = []
+    moved = fresh_workspace(EVAL_DIR / "workspace", EVAL_DIR / "workspace_archive" / out.stem)
+    if moved:
+        print(f"moved the earlier eval workspace to {moved}")
     for i, q in enumerate(questions, 1):
         agent, servers = eval_agent(folder, web or q["needs_web"], kind)
         rec: dict = {"id": q["id"], "question": q["question"]}
