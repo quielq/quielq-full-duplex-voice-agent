@@ -258,6 +258,26 @@ def test_the_pi_arguments_confine_the_command(monkeypatch, tmp_path):
     assert str(Path.home()) not in argv
 
 
+def test_the_pi_mounts_a_computed_workbook_over_its_original(monkeypatch, tmp_path):
+    """ADR-058: a server opening the workbook sees LibreOffice's values; only files it may read."""
+    monkeypatch.setattr(sandbox.sys, "platform", "linux")
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: "/usr/bin/bwrap")
+    root, docs = (tmp_path / "work").resolve(), (tmp_path / "docs").resolve()
+    book, copy, secret = docs / "me4" / "store.xlsx", tmp_path / "cache" / "ab-2026-12-04.xlsx", tmp_path / "x.xlsx"
+    argv = sandbox.wrap(["ls"], root, [docs], {}, overlays=[(book, copy), (secret, copy)])
+    i = argv.index(str(book))
+    assert argv[i - 2:i + 1] == ["--ro-bind", str(copy), str(book)]
+    assert i > argv.index(str(docs))  # mounted after, so on top of, the documents folder
+    assert str(secret) not in argv  # outside what the command may read: never mounted
+
+
+def test_the_mac_ignores_overlays(monkeypatch, tmp_path):
+    monkeypatch.setattr(sandbox.sys, "platform", "darwin")
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: "/usr/bin/sandbox-exec")
+    argv = sandbox.wrap(["ls"], tmp_path, [tmp_path / "docs"], {}, overlays=[(tmp_path / "docs" / "a.xlsx", tmp_path / "c.xlsx")])
+    assert "c.xlsx" not in " ".join(argv)
+
+
 def test_a_service_on_the_pi_keeps_the_host_network(monkeypatch, tmp_path):
     monkeypatch.setattr(sandbox.sys, "platform", "linux")
     monkeypatch.setattr(sandbox.shutil, "which", lambda name: "/usr/bin/bwrap")

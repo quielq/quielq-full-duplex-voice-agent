@@ -96,7 +96,7 @@ Live mic runs refuse the built-in speakers unless `--echo-cancel` is set (WebRTC
 
 The ME4 checking day, step by step: `docs/me4-checking-day.md` (ADR-055). The demo documents (Dec 4) are in `data/me4_demo_source`; what each `data/` folder is for: `docs/data-layout.md`; what the project cost: `docs/costs.md`.
 
-Workbooks whose formulas have no saved values are recalculated by LibreOffice at ingest (ADR-058), so the Pi needs `soffice`. TODAY() is computed on the ingest day: index the demo files again on the morning. Tables drop their total rows; the text keeps them.
+Workbooks whose formulas have no saved values are recalculated by LibreOffice at ingest (ADR-058), so the Pi needs `soffice`. TODAY() is computed on the ingest day: index the demo files again on the morning. On the Pi the sandbox mounts each computed copy read-only over its original, so `serve` scripts read the values; the Mac cannot remap paths and reads the original. Tables drop their total rows; the text keeps them.
 
 Document ingest (ADR-052): pypdfium2, python-docx, and python-pptx read every page, slide, and sheet with its location, three parse processes, cheapest first. Scanned pages and picture-only slides wait in the index's `vision` table; `ME3_TOOL_STAGES=vision=anthropic` reads them with Haiku 5.5 under the `anthropic_vision` cap, and a page the agent reads goes first.
 

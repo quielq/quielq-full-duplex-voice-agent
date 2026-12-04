@@ -22,6 +22,12 @@ Running them through the ADR-052 ingest found three gaps the practice corpus nev
 - **TODAY() is computed on the ingest day**, as Excel would on opening the file. The 7-Eleven workbook's expiry columns depend on it, so each sheet's text starts with "Formula values computed on <day>, the day this workbook was indexed", and the agent can say so. Re-indexing on the demo morning makes the expiry figures match that day.
 - LibreOffice is found from `ME3_SOFFICE`, then `soffice` or `libreoffice` on the PATH, then the Mac app. The Pi already has it at `/usr/bin/soffice` (LibreOffice 7.4, Raspberry Pi OS); the 7-Eleven workbook took 11 s there. With no LibreOffice, or if it fails, the file is read as saved and a warning names the gap.
 
+### Commands in the sandbox read the computed copy too (Pi)
+
+A served page reads the document itself (ADR-057), and before this it got the original workbook, with every formula column empty. Now, when LibreOffice computes a workbook, `xlsx_recalc` also writes the original's size beside the copy (`<hash>.json`). When `bash` or `serve` starts, `computed_copies` lists each workbook under the agent's documents that has a cached copy: it hashes only files whose size matches a note, and never starts LibreOffice, so a command never waits for it. On the Pi, `bwrap` mounts each copy read-only over the original's path, after the documents folder, so a server opening `$DOCUMENTS/.../file.xlsx` sees the computed values with no change to the prompt. An original outside what the command may read is never mounted. `sandbox-exec` on the Mac cannot remap a path, so on the Mac a command still reads the original; the demo runs on the Pi. If the lookup fails, the command runs as before, on the originals.
+
+Checked on the Pi on Dec 4 (branch `feat/sandbox-computed-workbooks`, through `bwrap` as `serve` runs it): the same barcode server now returns Total Qty 51, Item Status OK, and Expiry Status OK for Coca-Cola Can 330ml, matching `doc_tables.db`; before, all three were empty.
+
 ### Drop total rows from tables (`servers/documents.py`)
 
 `as_table` drops a row whose first cell is only "Total", "Totals", "Grand total", or "Subtotal" (with an optional colon), and a table left with too few rows is not a table. The row stays in the document text, so search can still quote it. Only the SQL table loses it, so a `SUM` counts each row once.
@@ -48,7 +54,7 @@ Two misses on the demo set were reasoning, not retrieval. The agent named a regi
 - Run `20261204-192435-anthropic` (prompt r6, before the fixes): 30 of 38. Two misses were wrong gold answers of mine (28 products sit at or below their reorder point, not 27; the supplier's name as the grader spells it), and the build page was right but the grader only counted truck ids.
 - Run `20261204-193019-anthropic` (prompt r7, all fixes, index rebuilt): **37 of 38** right, $0.13 for the 38. First audio p50 2.0 s, full reply p50 3.5 s and p90 8.3 s. Web source right on 2 of 2. With each ref's spoken title in the grader (the file name has "v2 no circular refs", which nobody says), the document is named in 35 of 38 and the document and sheet or page in 28 of 38.
 - The miss was the served page (a barcode lookup over 1,555 products). Four more tries: right in 3. Of the two misses over five tries, one tried to export the rows with a `bash` script, against r6, and the other wrote the server and then asked before a harmless `bash` check, which a spoken yes would have answered.
-- A server that reads a formula-only workbook with openpyxl gets empty computed columns, since it reads the original, not the recalculated copy. The barcode lookup needs only plain columns, so it is not hit; a page of reorder status from a server would be. Not fixed: the static page path (query_table, which reads the recalculated copy) covers the reorder report.
+- A server that reads a formula-only workbook with openpyxl got empty computed columns, since it read the original, not the recalculated copy. Fixed on the Pi by the overlay above; on the Mac it still reads the original.
 
 ## Results on the Pi (Dec 4, 2026)
 
@@ -59,7 +65,7 @@ Run `20261204-194554-anthropic`, the 38 questions, typed: **35 of 38**, $0.092. 
 - `na_sales_2025`: the answer was right ("no 2025 total") but offered the 30-day figure as well, and a reply with a number fails the "not found" rule. Counted as a miss.
 - `logic_fail_ai202`: the r6 miss again (only the direct prerequisite). r7 fixed it on the Mac once, so it is not reliable.
 - `uni_units`: the agent counted course rows itself (71) instead of quoting the 51 the curriculum states.
-- The Pi's `/usr/bin/python3`, which the sandbox runs, has no openpyxl, so a served page that reads a workbook fails to start there. Not a code change: `python3-openpyxl` 3.0.9 was installed from apt on Dec 4 at Quiel's request (with its dependencies `python3-et-xmlfile` and `python3-pytest`). Checked through `bwrap` as `serve` runs it: a server reading the 7-Eleven workbook from `DOCUMENTS` was ready in 1.0 s, loaded 1,555 products, and returned Coca-Cola Can 330ml at 45.43 for its barcode. Its formula columns (Total Qty, Item Status, Expiry Status) came back empty, as expected: the server reads the original file, not the recalculated copy.
+- The Pi's `/usr/bin/python3`, which the sandbox runs, has no openpyxl, so a served page that reads a workbook fails to start there. Not a code change: `python3-openpyxl` 3.0.9 was installed from apt on Dec 4 at Quiel's request (with its dependencies `python3-et-xmlfile` and `python3-pytest`). Checked through `bwrap` as `serve` runs it: a server reading the 7-Eleven workbook from `DOCUMENTS` was ready in 1.0 s, loaded 1,555 products, and returned Coca-Cola Can 330ml at 45.43 for its barcode. Its formula columns (Total Qty, Item Status, Expiry Status) came back empty, as expected: the server reads the original file, not the recalculated copy. That led to the overlay above (Quiel: "Yes, make it").
 
 ## Alternatives
 
