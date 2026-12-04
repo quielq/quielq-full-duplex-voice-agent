@@ -26,6 +26,8 @@ Running them through the ADR-052 ingest found three gaps the practice corpus nev
 
 A served page reads the document itself (ADR-057), and before this it got the original workbook, with every formula column empty. Now, when LibreOffice computes a workbook, `xlsx_recalc` also writes the original's size beside the copy (`<hash>.json`). When `bash` or `serve` starts, `computed_copies` lists each workbook under the agent's documents that has a cached copy: it hashes only files whose size matches a note, and never starts LibreOffice, so a command never waits for it. On the Pi, `bwrap` mounts each copy read-only over the original's path, after the documents folder, so a server opening `$DOCUMENTS/.../file.xlsx` sees the computed values with no change to the prompt. An original outside what the command may read is never mounted. `sandbox-exec` on the Mac cannot remap a path, so on the Mac a command still reads the original; the demo runs on the Pi. If the lookup fails, the command runs as before, on the originals.
 
+Checked on the Pi on Dec 4 (branch `feat/sandbox-computed-workbooks`, through `bwrap` as `serve` runs it): the same barcode server now returns Total Qty 51, Item Status OK, and Expiry Status OK for Coca-Cola Can 330ml, matching `doc_tables.db`; before, all three were empty.
+
 ### Drop total rows from tables (`servers/documents.py`)
 
 `as_table` drops a row whose first cell is only "Total", "Totals", "Grand total", or "Subtotal" (with an optional colon), and a table left with too few rows is not a table. The row stays in the document text, so search can still quote it. Only the SQL table loses it, so a `SUM` counts each row once.
