@@ -761,3 +761,28 @@ async def test_a_restart_of_an_approved_service_runs_at_once(policy, monkeypatch
     _, other = await serve_call(policy, action="restart", name="web")
     assert other.count == 0 and len(said) == 3  # so does a service never approved here
     await policy.close()
+
+
+async def test_a_service_whose_script_is_not_written_yet_is_refused_unasked(policy, monkeypatch, tmp_path):
+    _replace_params(monkeypatch)
+    said = speaker(policy)
+    policy.workspace = tmp_path
+    params, inner = await serve_call(policy, action="start", name="ships", command="python3 ships/server.py")
+    assert inner.count == 0 and said == []  # nobody is asked to start a file that is not there
+    assert policy.decisions[-1]["decision"] == "denied_missing_script"
+    assert "write_file" in params.sent[-1]["note"]
+    (tmp_path / "ships").mkdir()
+    (tmp_path / "ships" / "server.py").write_text("print(1)")
+    _, inner = await serve_call(policy, action="start", name="ships", command="cd ships && python3 server.py")
+    assert inner.count == 0 and len(said) == 1  # written now, so it asks as usual
+    await policy.close()
+
+
+def test_missing_script_reads_only_simple_script_paths(tmp_path):
+    from harness.tool_policy import missing_script
+    (tmp_path / "app.py").write_text("")
+    assert missing_script("python3 app.py", tmp_path) is None
+    assert missing_script("python3 -m http.server \"$PORT\" --bind 127.0.0.1", tmp_path) is None
+    assert missing_script("node site/server.js", tmp_path) == "site/server.js"
+    assert missing_script("python3 \"$DOCUMENTS/x.py\"", tmp_path) is None  # left to the sandbox
+    assert missing_script("python3 'unclosed", tmp_path) is None

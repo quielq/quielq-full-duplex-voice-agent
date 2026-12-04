@@ -214,7 +214,7 @@ Three things make that work (ADR-028):
 ME3_WORKSPACE_LIVE=1 ME3_TOOL_STAGES=search=tavily uv run python -m harness.bot --stages stt=deepgram_flux,llm=anthropic,tts=cartesia --echo-cancel --ui
 ```
 
-A `bash` read such as `ls` or `grep` runs at once (ADR-034). A `bash` change or run, and every `serve`, `open_in_browser`, `open_served_page`, `publish_site` and `open_published_site` call, asks for a spoken yes. Opening a page and `serve` run right after the yes, with no undo line, and a restart of a service with the command the user already approved in the session runs with no new question (ADR-057). That is deliberate: those are the tools that can do real harm.
+A `bash` read such as `ls` or `grep` runs at once (ADR-034). A `bash` change or run, and every `serve`, `open_in_browser`, `open_served_page`, `publish_site` and `open_published_site` call, asks for a spoken yes. Opening a page and `serve` run right after the yes, with no undo line, and a restart of a service with the command the user already approved in the session runs with no new question (ADR-057). A `serve` command that runs a script file not yet in the workspace is refused before anyone is asked, so the agent writes it first. That is deliberate: those are the tools that can do real harm.
 
 ## Background tasks
 

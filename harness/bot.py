@@ -360,6 +360,7 @@ async def run_bot(
 
     policy = ToolPolicy(cfg.tool_policy, on_event=log.emit)
     policy.plays_audio = input_mode != "text"
+    policy.workspace = (Path(data_dir) if data_dir else cfg.path("data_dir")) / "workspace"
     turn_obs.policy = policy
 
     ui_cfg = cfg.profile["ui"]

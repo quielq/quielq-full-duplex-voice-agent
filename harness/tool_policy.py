@@ -54,8 +54,10 @@ import contextlib
 import dataclasses
 import json
 import re
+import shlex
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from loguru import logger
@@ -97,6 +99,25 @@ GUARDS = {
     "service": lambda args: command_policy.check(str(args.get("command") or "")) if args.get("command") else None,
 }
 RUN_AT_ONCE_GUARDS = {"command"}
+SCRIPT_FILE = re.compile(r"\.(py|js|mjs|cjs|sh)$")
+
+
+def missing_script(command: str, workspace: Path) -> str | None:
+    """The first script file a service command runs that is not in the workspace yet, so the user
+    is never asked to start a file the agent has not written (ADR-057, Dec 4). None when every
+    script it names exists, or when the command cannot be read this simply."""
+    try:
+        words = shlex.split(re.sub(r"(&&|\|\||;)", r" \1 ", command))
+    except ValueError:
+        return None
+    base = workspace
+    for i, word in enumerate(words):
+        if word == "cd" and i + 1 < len(words):
+            base = base / words[i + 1]
+        elif (SCRIPT_FILE.search(word) and "$" not in word and not word.startswith("-")
+              and not PurePosixPath(word).is_absolute() and not (base / word).exists()):  # fmt: skip
+            return word
+    return None
 RUN_NOW = "\0run-now"  # _guarded's answer for a command that needs no yes
 
 
@@ -321,6 +342,8 @@ class ToolPolicy:
         self.report: Callable[[str], Awaitable[None]] | None = None
         # Set by the bot. Text mode has no playback, so a finished reply counts as heard.
         self.plays_audio = False
+        # The workspace, so a service's script is checked before anyone is asked; set by the bot.
+        self.workspace: Path | None = None
         replies = config.get("reply_templates") or {}
         self._templates: dict[str, str] = replies.get("templates") or {} if replies.get("enabled") else {}
         self._compound_re = _word_re(replies.get("compound_words") or ["and"])
@@ -435,6 +458,14 @@ class ToolPolicy:
         put before the read-back."""
         if rule.guard == "service" and self._approved_again(args):
             return RUN_NOW
+        missing = missing_script(str(args.get("command") or ""), self.workspace) if (
+            rule.guard == "service" and self.workspace and args.get("command")) else None  # fmt: skip
+        if missing:
+            self._decide(rule.name, "denied_missing_script", args=args, script=missing)
+            await params.result_callback({"status": "blocked", "reason": f"{missing} is not in the workspace yet.",
+                                          "note": "Not done, and the user was not asked. Write the file with "
+                                          "write_file first, then call serve again."})  # fmt: skip
+            return None
         guard = GUARDS.get(rule.guard)
         decision = guard(args) if guard else None
         if decision is None:
