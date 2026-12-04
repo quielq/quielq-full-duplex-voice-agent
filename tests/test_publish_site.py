@@ -280,3 +280,18 @@ def test_the_harness_reads_back_the_site_before_opening():
     text = readback_text(rule["readback"], {"site": "my-site"}, POLICY["readback_max_chars"])
     assert text == "Open the published site my-site in your browser. Should I do that?"
     assert "open_published_site" in POLICY["containment"]["tools"]
+
+
+def test_the_startup_line_names_what_is_still_a_mock(monkeypatch):
+    """Dec 4: a mock publish was taken for a real one, as nothing said publishing was off."""
+    from harness.bot import switched_off
+
+    monkeypatch.setenv("ME3_TOOL_STAGES", "search=tavily,vision=anthropic")
+    monkeypatch.delenv("ME3_WORKSPACE_LIVE", raising=False)
+    off = switched_off()
+    assert any(line.startswith("publish_site (pages=mock") for line in off)
+    assert not any("web search" in line for line in off)
+    assert any("ME3_WORKSPACE_LIVE" in line for line in off)
+    monkeypatch.setenv("ME3_TOOL_STAGES", "search=tavily,vision=anthropic,pages=github,comms=bridge,delegate=anthropic")
+    monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    assert switched_off() == []

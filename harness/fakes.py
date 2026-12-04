@@ -182,7 +182,12 @@ class RuleBasedLLMService(LLMService):
         text = _text_of(last) if role == "user" else ""
         low = (text or "").lower()
         if (text or "").startswith(RESULT_NOTE_PREFIX):
-            await self._stream("That's finished.")
+            if "only as a mock" in text:
+                await self._stream("That's switched off here, so it didn't really happen.")
+            elif "failed" in text:
+                await self._stream("That didn't work.")
+            else:
+                await self._stream("That's finished.")
             return
         if await self._tool_rule(context, low):
             return
@@ -273,6 +278,7 @@ class RuleBasedLLMService(LLMService):
             ("write_file", r"\bwrite (\w+) to (\S+)", lambda m: {"path": m.group(2), "content": m.group(1)}),
             ("read_file", r"\bread the file (\S+)", lambda m: {"path": m.group(1)}),
             ("check_page", r"\bcheck the page (\S+)", lambda m: {"path": m.group(1)}),
+            ("export_table", r"\bexport (select .+) to (\S+\.(?:js|json))$", lambda m: {"sql": m.group(1), "path": m.group(2)}),
             ("grep", r"\bgrep for (\w+)", lambda m: {"pattern": m.group(1)}),
             ("list_files", r"\bwhat files\b", lambda m: {}),
             ("bash", r"\brun the command (.+)", lambda m: {"command": m.group(1)}),

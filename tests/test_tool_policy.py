@@ -457,7 +457,9 @@ async def test_a_held_success_starts_one_report_with_fixed_text(policy, monkeypa
     assert "result_reported" in decisions(policy)
 
 
-async def test_failed_or_opted_out_tools_start_no_report(policy, monkeypatch):
+async def test_a_failure_after_yes_reaches_the_model_with_fixed_text(policy, monkeypatch):
+    """Dec 4: an open failed after the yes, only "sorry" played, and the model told the user it was
+    still waiting for a yes. The model now gets a fixed note and reads the error itself."""
     _replace_params(monkeypatch)
     notes, spoken = [], []
 
@@ -469,12 +471,54 @@ async def test_failed_or_opted_out_tools_start_no_report(policy, monkeypatch):
 
     policy.report, policy.speak = report, speak
     failing, params = Calls(), fake_params()
-    failing.result = {"error": "boom"}
+    failing.result = {"error": "no site named robot has been published from this device"}
     await policy.handle(ToolRule("t", "confirm", 0.0, 1.0), failing, params)
     policy.on_transcript("yes")
     await policy.settled()
+    assert notes == [result_note("t", "failed")]
+    assert "no site named" not in notes[0]  # tool output stays in the tool message
+    assert json.loads(params.context.messages[0]["content"])["status"] == "failed"
+    assert spoken == []
+
+
+async def test_a_mock_result_is_reported_as_a_mock_not_a_success(policy, monkeypatch):
+    """Dec 4: a mock publish was reported as "run and succeeded", so the model said it was live."""
+    _replace_params(monkeypatch)
+    notes = []
+
+    async def report(note):
+        notes.append(note)
+
+    policy.report = report
+    inner, params = Calls(), fake_params()
+    inner.result = '{"mock": true, "published": false, "note": "Nothing left this machine."}'
+    await policy.handle(ToolRule("t", "confirm", 0.0, 1.0), inner, params)
+    policy.on_transcript("yes")
+    await policy.settled()
+    assert notes == [result_note("t", "mock")]
+    assert "succeeded" not in notes[0]
+    assert json.loads(params.context.messages[0]["content"])["status"] == "mock"
+    assert "committed_mock" in decisions(policy)
+
+
+async def test_opted_out_tools_start_no_report_and_a_failure_is_spoken(policy, monkeypatch):
+    _replace_params(monkeypatch)
+    notes, spoken = [], []
+
+    async def report(note):
+        notes.append(note)
+
+    async def speak(text):
+        spoken.append(text)
+
+    policy.report, policy.speak = report, speak
     quiet, params = Calls(), fake_params()
     await policy.handle(ToolRule("u", "confirm", 0.0, 1.0, report_result=False), quiet, params)
+    policy.on_transcript("yes")
+    await policy.settled()
+    failing, params = Calls(), fake_params()
+    failing.result = {"error": "boom"}
+    await policy.handle(ToolRule("v", "confirm", 0.0, 1.0, report_result=False), failing, params)
     policy.on_transcript("yes")
     await policy.settled()
     assert notes == []
@@ -527,7 +571,7 @@ async def test_a_command_that_exits_nonzero_is_logged_failed_and_explained(polic
     await policy.settled()
     failed = [d for d in policy.decisions if d["decision"] == "commit_failed"]
     assert failed and "no such app" in failed[0]["result"]
-    assert spoken == [] and len(reports) == 1  # the model has the error, so it can say what went wrong
+    assert spoken == [] and reports == [result_note("t", "failed")]  # the model has the error
 
 
 async def test_interrupted_write_finishes_and_context_tells_the_truth(policy, monkeypatch):

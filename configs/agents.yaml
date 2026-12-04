@@ -76,3 +76,7 @@ agents:
     color: "#ff8fab"
     documents: [me4]        # the checking-day zip unpacks here (python -m servers.doc_index --zip)
     description: The ME4 document zip, with tables, page citations, the web, and pages it builds.
+    # Names in the demo documents that Flux misheard on Dec 4 ("this might be more" for Mighty Mart)
+    # or may: sent as keyterms with the owner's (ADR-059). Update them when a new zip arrives.
+    keyterms: [Mighty Mart, 7-Eleven, Visayas, Mindanao, Luzon, Lapu-Lapu, University of Applied Intelligence,
+               Applied Intelligence, Rebisco, Selecta, Johnson and Johnson]

@@ -43,6 +43,7 @@ questions:
     question: What was the best-selling product at the 7-Eleven store over the last 30 days?
     answer: a tie at 173 units between Rebisco Mild 3s Pack and Century Can 230g
     numbers: [173]
+    must: [Rebisco, Century]   # LIMIT 1 named only one on the Dec 4 Pi run (ADR-059)
     refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Inventory}]
   - id: se7_revenue_30d
     kind: biz_inventory
@@ -177,6 +178,7 @@ questions:
     kind: logic
     question: If a student fails AI 202, which third-year first-semester courses can they not take?
     answer: AI 301, AI 302 and AI 303, since AI 203 needs AI 202 and AI 301 and AI 302 need AI 203
+    must: ["301", "302", "303"]   # the Dec 4 Pi run named only AI 303 (ADR-059)
     refs: [{file: me4/BS_Applied_Intelligence_Curriculum.pdf, title: curriculum, page: 5}]
   - id: logic_internship_units
     kind: logic

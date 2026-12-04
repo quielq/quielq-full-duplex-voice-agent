@@ -246,6 +246,57 @@ def write_file(
     return result | {"previous_version": previous} if previous else result
 
 
+EXPORT_MAX_ROWS = 50_000
+EXPORT_MAX_BYTES = 20_000_000
+JS_NAME = r"^[A-Za-z_$][A-Za-z0-9_$]*$"
+
+
+@mcp.tool(
+    annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False}
+)
+def export_table(
+    sql: Annotated[str, Field(min_length=1, max_length=4000, description="One SQLite SELECT over tables from list_tables")],
+    path: Annotated[str, Field(min_length=1, description="File in the workspace, ending .json or .js")],
+    variable: Annotated[str, Field(pattern=JS_NAME, description="For a .js file, the name the page reads")] = "DATA",
+) -> dict:
+    """Write the rows of one SELECT over the document tables into a workspace data file for a page,
+    without typing them: a .js file sets the variable to a list of row objects, a .json file holds
+    the list. Up to 50,000 rows. Returns the row count, the columns, and the sources to cite."""
+    from servers import doc_tables
+
+    try:
+        target = inside(path, [workspace_dir()])
+    except OutsideRoots as e:
+        return {"error": str(e)}
+    if target.suffix not in (".js", ".json"):
+        return {"error": "export to a .js or .json file"}
+    roots = [str(r.resolve()) for r in _documents()]
+
+    def in_scope(p: str) -> bool:  # the same scope as query_table (ADR-056)
+        return any(p == r or p.startswith(r + os.sep) for r in roots)
+
+    try:
+        out = doc_tables.query(sql, in_scope, max_rows=EXPORT_MAX_ROWS, max_chars=None)
+    except doc_tables.QueryRefused as e:
+        return {"error": str(e)}
+    records = [dict(zip(out["columns"], row)) for row in out["rows"]]
+    body = json.dumps(records, ensure_ascii=False, default=str)
+    if target.suffix == ".js":
+        sources = "; ".join(f"{Path(s['path']).name} {s['loc']}" for s in out["sources"])
+        body = f"// Exported from the documents: {sources}\nconst {variable} = {body};\n"
+    if len(body.encode()) > EXPORT_MAX_BYTES:
+        return {"error": f"that is over {EXPORT_MAX_BYTES // 1_000_000} MB; select fewer columns or rows, or serve it"}
+    target.parent.mkdir(parents=True, exist_ok=True)
+    previous = _keep_version(target)
+    target.write_text(body)
+    result = {"path": path, "rows": len(records), "columns": out["columns"], "truncated": out["truncated"],
+              "bytes": target.stat().st_size, "sources": [{**s, "path": Path(s["path"]).name} for s in out["sources"]],
+              "first_row": records[0] if records else None}  # fmt: skip
+    if target.suffix == ".js":
+        result["use"] = f'<script src="{target.name}"></script> before the page script, then read {variable}'
+    return result | {"previous_version": previous} if previous else result
+
+
 @mcp.tool(
     annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
 )

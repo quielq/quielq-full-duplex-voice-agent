@@ -51,10 +51,10 @@ uv run python -m servers.doc_index --zip data/me4_demo_source/me4.zip --name me4
 About $0.40 a session.
 
 ```bash
-ME3_WORKSPACE_LIVE=1 ME3_TOOL_STAGES=search=tavily,vision=anthropic uv run python -m harness.bot --profile pi --agent me4 --stages stt=deepgram_flux,llm=anthropic,tts=cartesia --ui
+ME3_WORKSPACE_LIVE=1 ME3_TOOL_STAGES=search=tavily,vision=anthropic,pages=github uv run python -m harness.bot --profile pi --agent me4 --stages stt=deepgram_flux,llm=anthropic,tts=cartesia --ui
 ```
 
-Talk, or type in the Chat tab on the face. Ctrl-C stops it. To let it publish pages, add `,pages=github` to `ME3_TOOL_STAGES`.
+Talk, or type in the Chat tab on the face. Ctrl-C stops it. `pages=github` lets it publish to GitHub Pages after a spoken yes; drop it to keep publishing a mock. The startup log lists every tool that is still a mock.
 
 ## Or run VIA, the everyday assistant (paid)
 

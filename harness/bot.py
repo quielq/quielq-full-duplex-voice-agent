@@ -88,6 +88,34 @@ from harness.timer_watch import TimerWatch
 from harness.tool_policy import PolicyGate, ToolPolicy
 from harness.ui import UiServer, UiState
 
+# Pipecat's Anthropic service logs this when a reply stops at max_tokens or for a refusal. A tool
+# call cut off by max_tokens is dropped, so the turn ends on its preamble (ADR-059, Dec 4 run).
+STOPPED_SHORT = "response incomplete, the model stopped for"
+
+# What each switch turns on, for the startup line (ADR-059): a mock publish was mistaken for a real
+# one on Dec 4 because nothing said publishing was off.
+TOOL_SWITCHES = {
+    "pages": ("github", "publish_site"),
+    "search": ("tavily", "web search"),
+    "comms": ("bridge", "messages and calls"),
+    "delegate": ("anthropic", "background tasks"),
+    "vision": ("anthropic", "reading scanned pages"),
+}
+
+
+def switched_off() -> list[str]:
+    """The tools that answer as mocks or fakes this run, in plain words."""
+    from servers.common import tool_stage
+
+    now = {stage: tool_stage(stage) for stage in TOOL_SWITCHES}
+    now = {stage: "off" if value is False else value for stage, value in now.items()}  # YAML reads off as False
+    off = [f"{what} ({stage}={now[stage]}, needs {stage}={on})"
+           for stage, (on, what) in TOOL_SWITCHES.items() if now[stage] != on]  # fmt: skip
+    if os.environ.get("ME3_WORKSPACE_LIVE") != "1":
+        off.append("bash, serve and opening pages (needs ME3_WORKSPACE_LIVE=1)")
+    return off
+
+
 # Bump PROMPT_VERSION whenever the system prompt or agents.DOCUMENT_PROMPT changes; run_start logs it.
 # v1 (Nov 6, 2026): the agent is named VIA, written in mixed case; text otherwise as in ADR-046.
 # v2 (Nov 6, 2026): the name is written in capitals, VIA, an acronym of voice input agent.
@@ -317,7 +345,10 @@ async def run_bot(
     ``input_mode="fdbench"`` uses ``transport`` (the class benchmark's socket transport, ADR-044)
     where mic mode opens the sound card; ``on_worker`` hands the worker out so the caller can stop it."""
     log = EventLog(cfg.path("logs_dir"))
+    incomplete_sink = logger.add(lambda m: log.emit("llm_incomplete", reason=m.record["message"].rsplit(" for ", 1)[-1]),
+                                 filter=lambda r: STOPPED_SHORT in r["message"], level="WARNING")  # fmt: skip
     doc_scope = None
+    stt_terms = tuple(agent.keyterms) if agent is not None else ()
     allowed_tools = tools_for(agent) if agent is not None else None
     if agent is not None:
         log.emit("agent", id=agent.id, kind=agent.kind, model=agent.model, documents=agent.documents,
@@ -351,7 +382,10 @@ async def run_bot(
         await worker.stop_when_done()
 
     cost_obs = CostObserver(ledger, cfg.providers, log.run_id, on_cap_reached)
-    log.emit("run_start", profile=cfg.name, input=input_mode, mcp=mcp_transport,
+    off = switched_off()
+    if off:
+        logger.warning("switched off this run, so these only pretend: " + "; ".join(off))
+    log.emit("run_start", mocks=off, profile=cfg.name, input=input_mode, mcp=mcp_transport,
              stages=cfg.providers["stages"], barge_in=cfg.profile["barge_in"]["mode"],
              addressing=cfg.profile["addressing"]["enabled"],
              prompt_version=PROMPT_VERSION, keep_turns=cfg.profile.get("context", {}).get("keep_turns", 0),
@@ -468,7 +502,7 @@ async def run_bot(
             # Headline latency comes from these sample-level marks (ADR-036).
             OutputVoiceTap(log.emit).attach(transport.output())
             stamp_capture(transport.input())
-            stt = build_stt(cfg.providers, ledger, interrupt=stt_interrupts, forced=forced, voice=voice)
+            stt = build_stt(cfg.providers, ledger, interrupt=stt_interrupts, forced=forced, voice=voice, keyterms=stt_terms)
             front = [transport.input(), InputVoiceTap(log.emit, adaptive=True), mic_gate, _vad(cfg), stt,
                      gate, *echo_procs, *address_procs, *duck_procs]  # fmt: skip
             back = [*filler_procs, clips, transport.output()]
@@ -478,14 +512,14 @@ async def run_bot(
             trace_writes(transport.output(), hops)
             # No sound card: frames carry no capture stamps, and output has no device latency.
             OutputVoiceTap(log.emit, device_latency_s=0.0).attach(transport.output())
-            stt = build_stt(cfg.providers, ledger, interrupt=stt_interrupts, forced=forced, voice=voice)
+            stt = build_stt(cfg.providers, ledger, interrupt=stt_interrupts, forced=forced, voice=voice, keyterms=stt_terms)
             front = [transport.input(), InputVoiceTap(log.emit, adaptive=True), mic_gate, _vad(cfg), stt,
                      gate, *echo_procs, *address_procs, *duck_procs]  # fmt: skip
             back = [*filler_procs, clips, transport.output()]
         elif input_mode == "wav":
             source = ScriptedMicSource(segments or [Segment(wav)], on_event=log.emit)
             stt = build_stt(cfg.providers, ledger, script=stt_script or [say], interrupt=stt_interrupts,
-                            forced=forced, voice=voice)  # fmt: skip
+                            forced=forced, voice=voice, keyterms=stt_terms)  # fmt: skip
             front = [source, InputVoiceTap(log.emit), mic_gate, _vad(cfg), stt, gate, *echo_procs, *address_procs,
                      *duck_procs]  # fmt: skip
             output = PacedNullOutputTransport(
@@ -647,6 +681,7 @@ async def run_bot(
     shutdown("mcp_clients")
     await cost_obs.flush_tts()
     log.emit("run_end", session_usd=round(cost_obs.session_usd, 6))
+    logger.remove(incomplete_sink)
     log.close()
     return BotResult(
         run_id=log.run_id,

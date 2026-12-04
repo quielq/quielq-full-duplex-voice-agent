@@ -88,11 +88,25 @@ RESULT_NOTE = (
 )
 
 
+# A mock is not a success: the model said "published" after a mock publish on Dec 4 (ADR-059).
+MOCK_NOTE = (
+    "(Automatic note, not from the user: {tool} ran only as a mock, so nothing really happened and "
+    "nothing left this device. It is not waiting for a yes. Tell the user in one short sentence that "
+    "it is switched off here, so it did not really happen, and do not say it is done. Do not call a tool.)"
+)
+# A failure after a yes reaches the model, so it can say why instead of guessing (ADR-059).
+FAILED_NOTE = (
+    "(Automatic note, not from the user: {tool} was tried after the user's yes and failed. It is not "
+    "waiting for a yes, and another yes will not help. Its tool result above has the error. Tell the "
+    "user in one short sentence what went wrong, from that result, and do not call a tool.)"
+)
 RESULT_NOTE_PREFIX = RESULT_NOTE.split("{tool}")[0]
+assert MOCK_NOTE.startswith(RESULT_NOTE_PREFIX) and FAILED_NOTE.startswith(RESULT_NOTE_PREFIX)
 
 
-def result_note(tool: str) -> str:
-    return RESULT_NOTE.format(tool=tool)
+def result_note(tool: str, kind: str = "done") -> str:
+    note = {"done": RESULT_NOTE, "mock": MOCK_NOTE, "failed": FAILED_NOTE}[kind]
+    return note.format(tool=tool)
 # command: a read runs at once, anything else asks (ADR-034). service: a background job always asks.
 GUARDS = {
     "command": lambda args: command_policy.check(str(args.get("command") or "")),
@@ -668,15 +682,16 @@ class ToolPolicy:
     async def _commit(self, action: HeldAction) -> None:
         action.state = "committing"
         result = await self._call(action.rule, action.inner, action.params)
-        failed = _is_failure(result)
-        exited = _exit_failure(result)
-        self._finish(action, "commit_failed" if failed or exited else "committed",
-                     {"status": "failed" if failed or exited else "done", "result": result}, result=str(result)[:300])  # fmt: skip
-        if failed and self.speak:
+        failed = _is_failure(result) or _exit_failure(result)
+        mock = not failed and _is_mock(result)
+        status = "failed" if failed else "mock" if mock else "done"
+        self._finish(action, "commit_failed" if failed else "committed_mock" if mock else "committed",
+                     {"status": status, "result": result}, result=str(result)[:300])  # fmt: skip
+        if action.rule.report_result and self.report:
+            self._decide(action.rule.name, "result_reported", kind=status)
+            await self.report(result_note(action.rule.name, status))
+        elif failed and self.speak:
             await self.speak(self.phrases["failed"])
-        elif not failed and action.rule.report_result and self.report:
-            self._decide(action.rule.name, "result_reported")
-            await self.report(result_note(action.rule.name))
 
     async def _call(self, rule: ToolRule, inner, params: FunctionCallParams) -> Any:
         """Run the real tool with the policy timeout and return its result."""
@@ -824,6 +839,12 @@ def _is_failure(result: Any) -> bool:
     if isinstance(data, dict):
         return "error" in data
     return isinstance(result, str) and result.startswith(("Error calling mcp tool", "Sorry, could not"))
+
+
+def _is_mock(result: Any) -> bool:
+    """A tool that is switched off answered for the real one (``"mock": true``)."""
+    data = _as_data(result)
+    return isinstance(data, dict) and data.get("mock") is True
 
 
 def _exit_failure(result: Any) -> bool:

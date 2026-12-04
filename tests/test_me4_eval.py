@@ -325,3 +325,15 @@ def test_a_ref_title_names_the_file_as_it_is_said():
     assert not ev.file_named(path, said)  # nobody says "v2 no circular refs"
     assert ev.file_named(path, said, "store inventory")
     assert not ev.file_named(path, "per the branch directory", "store inventory")
+
+
+def test_must_words_catch_a_partial_answer():
+    """Dec 4: one best seller of a tie, and one blocked course of three (ADR-059)."""
+    from bench.me4_eval import answer_ok
+
+    q = {"kind": "biz_inventory", "answer": "a tie at 173", "numbers": [173], "must": ["Rebisco", "Century"]}
+    assert not answer_ok(q, "Rebisco Mild 3s Pack sold 173 units.")
+    assert answer_ok(q, "It's a tie: Rebisco Mild 3s Pack and Century Can 230g, 173 units each.")
+    q = {"kind": "logic", "answer": "AI 301, AI 302 and AI 303", "must": ["301", "302", "303"]}
+    assert not answer_ok(q, "Only AI 303 is blocked.")
+    assert answer_ok(q, "AI 301, AI 302 and AI 303 are blocked.")

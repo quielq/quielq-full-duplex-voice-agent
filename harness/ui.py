@@ -86,7 +86,7 @@ STEP_LABELS = {
 # The question card and the project card (ADR-051).
 BUILD_TOOLS = {"write_file", "edit_file"}
 FILES_SHOWN = 6
-HOLD_ENDED = {"committed", "commit_failed", "undone", "denied_user", "denied_timeout", "denied_no_answer",
+HOLD_ENDED = {"committed", "committed_mock", "commit_failed", "undone", "denied_user", "denied_timeout", "denied_no_answer",
               "dropped_unannounced", "superseded", "timeout", "tool_error"}  # fmt: skip
 # Only a link a real publish returned is shown, and only on GitHub Pages.
 PAGES_URL = re.compile(r"https://[a-z0-9-]+\.github\.io/[A-Za-z0-9._/-]*")

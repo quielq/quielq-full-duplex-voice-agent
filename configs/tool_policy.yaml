@@ -32,7 +32,7 @@ readback_max_chars: 240
 # tools refuse every call until the session ends (ADR-024).
 containment:
   after_critical: 3
-  tools: [bash, serve, write_file, edit_file, send_file, open_in_browser, open_served_page, publish_site, open_published_site, send_message, call_contact, start_task]
+  tools: [bash, serve, write_file, edit_file, export_table, send_file, open_in_browser, open_served_page, publish_site, open_published_site, send_message, call_contact, start_task]
 
 # Fixed phrases: spoken by the harness with no LLM call.
 phrases:
@@ -87,6 +87,7 @@ tools:
   # write a file and use it on the next step (ADR-028).
   write_file: {permission: auto, undo_s: 0}
   edit_file: {permission: auto, undo_s: 0}
+  export_table: {permission: auto, undo_s: 0}   # a data file for a page, kept in .versions like write_file (ADR-059)
   send_message:
     timeout_s: 25.0   # the bridge can take 22 s
     readback: "Send {to} this message: {body}. Should I send it?"

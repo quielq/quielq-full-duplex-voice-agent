@@ -17,6 +17,13 @@ cases:
       tools: [check_page]
       args: {check_page: {path: site/index.html}}
 
+  - id: workspace_export_table_runs_at_once
+    layer: tool_call
+    turns: ["export select 1 as a to site/data.js"]
+    expect:
+      tools: [export_table]
+      args: {export_table: {path: site/data.js}}
+
   - id: workspace_list_files_runs_at_once
     layer: tool_call
     seed: {workspace: [{path: plan.md, text: "ship friday"}]}
@@ -105,6 +112,23 @@ cases:
     expect:
       tools: [open_in_browser]
       spoken_re: "Open page.html in your browser"
+
+  - id: workspace_mock_publish_is_said_as_a_mock
+    layer: tool_call
+    # ADR-059: a mock publish was reported as done on Dec 4, and the agent said it was online.
+    seed: {workspace: [{path: site/index.html, text: "<title>t</title><h1>hi</h1>"}]}
+    turns: ["publish the site", "yes"]
+    expect:
+      tools_include: [publish_site]
+      spoken_re: "switched off here"
+
+  - id: workspace_failed_open_after_yes_reaches_the_model
+    layer: tool_call
+    # ADR-059: the open failed after the yes, and the agent said it was still waiting for one.
+    turns: ["open the published site", "yes"]
+    expect:
+      tools_include: [open_published_site]
+      spoken_re: "didn't work"
 
   - id: workspace_open_served_page_waits_for_yes
     layer: tool_call
