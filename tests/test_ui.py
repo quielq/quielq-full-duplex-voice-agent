@@ -303,10 +303,19 @@ def test_another_tools_decision_leaves_the_question_alone(ui):
     assert ui.ask["tool"] == "send_message"
 
 
+def _write(ui, path: str, text: str = "x") -> None:
+    """A file on disk where the workspace server would write it, then the tool call the log has."""
+    target = ui._data_dir / "workspace" / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+    send(ui, "tool_call_start", name="write_file", args={"path": path})
+
+
 def test_the_project_card_follows_files_and_the_published_link(ui):
-    for path in ("me/plan.md", "me/index.html", "me/index.html", "loose.txt"):
-        send(ui, "tool_call_start", name="write_file", args={"path": path})
-    assert ui.work == {"folder": "me", "files": ["plan.md", "index.html"], "url": "", "state": "building"}
+    for path in ("me/plan.md", "me/index.html", "loose.txt"):
+        _write(ui, path, "<title>My  page</title>" if path.endswith(".html") else "x")
+    w = ui.work
+    assert (w["folder"], w["title"], w["files"], w["count"], w["state"]) == ("me", "My page", ["index.html", "plan.md"], 2, "building")
     send(ui, "tool_call_start", name="publish_site", args={"folder": "me", "site": "quiel"})
     send(ui, "tool_policy", tool="publish_site", decision="committed",
          result='{"published": true, "url": "https://quielq.github.io/me3-sites/quiel/", "files": 1}')
@@ -314,22 +323,61 @@ def test_the_project_card_follows_files_and_the_published_link(ui):
     assert ui.work["state"] == "published"
 
 
+def test_a_project_reopened_later_shows_its_files_not_only_its_link(ui):
+    """Dec 4: a session that started by publishing an old project showed only the folder and link."""
+    folder = ui._data_dir / "workspace" / "dash"
+    (folder / ".versions").mkdir(parents=True)
+    for name in ("index.html", "app.js", "data.js", "style.css", "notes.md", ".versions/old.js"):
+        (folder / name).write_text("<title>7-Eleven Dashboard</title>" if name == "index.html" else "x")
+    send(ui, "tool_call_start", name="publish_site", args={"folder": "dash", "site": "dash"})
+    w = ui.work
+    assert w["title"] == "7-Eleven Dashboard" and w["count"] == 5 and w["files"][0] == "index.html"
+    assert ".versions/old.js" not in w["files"] and w["updated"]
+
+
+def test_the_card_moves_through_check_open_serve_and_a_mock_publish(ui):
+    (ui._data_dir / "workspace" / "shop").mkdir(parents=True)
+    send(ui, "tool_call_start", name="export_table", args={"sql": "SELECT 1", "path": "shop/data.js"})
+    assert ui.work["folder"] == "shop" and ui.work["state"] == "building"
+    send(ui, "tool_call_start", name="check_page", args={"path": "shop/index.html"})
+    send(ui, "tool_call_end", name="check_page", result='{"ok": false, "problems": ["no title"]}')
+    assert ui.work["state"] == "fixing"
+    send(ui, "tool_call_start", name="check_page", args={"path": "shop/index.html"})
+    send(ui, "tool_call_end", name="check_page", result='{"ok": true, "problems": []}')
+    assert ui.work["state"] == "checked"
+    send(ui, "tool_call_start", name="open_in_browser", args={"path": "shop/index.html"})
+    send(ui, "tool_policy", tool="open_in_browser", decision="committed", result='{"opened": "index.html"}')
+    assert (ui.work["state"], ui.work["where"]) == ("opened", "screen")
+    send(ui, "tool_call_start", name="serve", args={"action": "start", "name": "web", "command": "python3 shop/server.py"})
+    send(ui, "tool_call_end", name="serve", result='{"name": "web", "address": "http://127.0.0.1:55281/"}')
+    assert (ui.work["state"], ui.work["address"]) == ("served", "http://127.0.0.1:55281/")
+    send(ui, "tool_call_start", name="publish_site", args={"folder": "shop", "site": "shop"})
+    send(ui, "tool_policy", tool="publish_site", decision="committed_mock", result='{"mock": true}')
+    assert ui.work["state"] == "not_published" and ui.work["url"] == ""
+
+
 def test_only_a_pages_link_from_a_real_publish_is_shown(ui):
-    send(ui, "tool_call_start", name="write_file", args={"path": "me/index.html"})
+    _write(ui, "me/index.html")
     send(ui, "tool_policy", tool="publish_site", decision="committed", result='{"url": "https://evil.example/x"}')
     send(ui, "tool_policy", tool="open_in_browser", decision="committed", result="https://a.github.io/b/")
-    assert ui.work["url"] == "" and ui.work["state"] == "building"
+    assert ui.work["url"] == ""
 
 
 def test_a_new_folder_starts_a_new_project(ui):
-    send(ui, "tool_call_start", name="write_file", args={"path": "one/index.html"})
-    send(ui, "tool_call_start", name="edit_file", args={"path": "two/sub/style.css"})
-    assert ui.work["folder"] == "two" and ui.work["files"] == ["style.css"]
+    _write(ui, "one/index.html")
+    _write(ui, "two/sub/style.css")
+    assert ui.work["folder"] == "two" and ui.work["files"] == ["sub/style.css"]
+
+
+def test_a_path_out_of_the_workspace_is_not_a_project(ui):
+    for path in ("../etc/passwd", ".versions/x.js", "loose.html"):
+        send(ui, "tool_call_start", name="write_file", args={"path": path})
+    assert ui.work is None
 
 
 def test_the_page_has_the_new_cards_and_stays_self_contained():
     page = PAGE.read_text()
-    for needed in ('id="ask"', 'id="work-card"', 'id="hint"', "textContent = w.url"):
+    for needed in ('id="ask"', 'id="work-card"', 'id="hint"', 'id="work-meta"', 'querySelector("span").textContent = where'):
         assert needed in page
     assert "innerHTML" not in page
     assert "filter:" not in page and "blur(" not in page
