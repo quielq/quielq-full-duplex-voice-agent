@@ -175,8 +175,38 @@ class QueryRefused(ValueError):
     """The SQL is not one read of tables in scope, or it ran too long."""
 
 
-def query(sql: str, in_scope) -> dict:
-    """Run one SELECT over the tables in scope. Returns columns, rows, and the sources read."""
+# ORDER BY <one term> [ASC|DESC] LIMIT n at the end, the shape of "the best seller" (ADR-059).
+TOP_N = re.compile(r"\border\s+by\s+([\w\".]+)(?:\s+(?:asc|desc))?\s+limit\s+(\d+)\s*;?\s*$", re.I | re.S)
+
+
+def _tie_at_limit(sql: str, columns: list[str], rows: list[list], extra: list | None) -> dict | None:
+    """The row just past the LIMIT, when it has the same ordering value as the last row kept: the
+    LIMIT then hides a tie. On Dec 4 "LIMIT 1" named one best seller of two at 173 units."""
+    m = TOP_N.search(sql)
+    if not m or extra is None or not rows:
+        return None
+    key = m.group(1).split(".")[-1].strip('"')
+    if key not in columns:
+        return None
+    i = columns.index(key)
+    if extra[i] is None or extra[i] != rows[-1][i]:
+        return None
+    return {"column": key, "value": rows[-1][i],
+            "note": f"more rows than the LIMIT have {key} = {rows[-1][i]}, so this is a tie: "
+                    f"query again with WHERE {key} = {rows[-1][i]!r} and name every tied row"}  # fmt: skip
+
+
+def _plus_one(sql: str) -> str:
+    """The same query with one more row past its LIMIT, to see a tie."""
+    m = TOP_N.search(sql)
+    if not m:
+        return sql
+    return sql[: m.start(2)] + str(int(m.group(2)) + 1) + sql[m.end(2):]
+
+
+def query(sql: str, in_scope, *, max_rows: int = MAX_ROWS, max_chars: int | None = MAX_CHARS) -> dict:
+    """Run one SELECT over the tables in scope. Returns columns, rows, and the sources read.
+    export_table passes higher limits, as its rows go to a file and not into the prompt."""
     if not tables_path().exists():
         raise QueryRefused("no tables have been loaded yet")
     db = _open_read_only()
@@ -204,8 +234,10 @@ def query(sql: str, in_scope) -> dict:
         db.set_authorizer(authorize)
         db.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
         try:
-            cur = db.execute(sql)
-            rows = cur.fetchmany(MAX_ROWS + 1)
+            top_n = TOP_N.search(sql)
+            limit = int(top_n.group(2)) if top_n else None
+            cur = db.execute(_plus_one(sql) if limit is not None and limit < max_rows else sql)
+            rows = cur.fetchmany(max_rows + 1)
         except sqlite3.ProgrammingError as e:
             raise QueryRefused(str(e)) from None
         except sqlite3.DatabaseError as e:
@@ -218,12 +250,18 @@ def query(sql: str, in_scope) -> dict:
                 msg = "only a SELECT over the tables listed by list_tables is allowed"
             raise QueryRefused(msg) from None
         columns = [d[0] for d in cur.description or []]
-        truncated = len(rows) > MAX_ROWS
-        rows = [list(r) for r in rows[:MAX_ROWS]]
-        while rows and len(json.dumps(rows, default=str)) > MAX_CHARS:
+        extra = None
+        if limit is not None and limit < max_rows and len(rows) > limit:
+            extra, rows = list(rows[limit]), rows[:limit]
+        truncated = len(rows) > max_rows
+        rows = [list(r) for r in rows[:max_rows]]
+        while max_chars and rows and len(json.dumps(rows, default=str)) > max_chars:
             rows = rows[: len(rows) // 2]
             truncated = True
-        return {"columns": columns, "rows": rows, "truncated": truncated,
-                "sources": [{"table": t, "path": allowed[t][0], "loc": allowed[t][1]} for t in sorted(touched)]}  # fmt: skip
+        out = {"columns": columns, "rows": rows, "truncated": truncated,
+               "sources": [{"table": t, "path": allowed[t][0], "loc": allowed[t][1]} for t in sorted(touched)]}  # fmt: skip
+        if tie := _tie_at_limit(sql, columns, rows, extra):
+            out["tie_at_limit"] = tie
+        return out
     finally:
         db.close()

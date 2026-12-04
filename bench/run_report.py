@@ -157,6 +157,8 @@ def find_anomalies(events: list[dict], turns: list[Turn]) -> list[Anomaly]:
             add("error", "pipeline_error", tid, str(e.get("error", ""))[:200])
         elif name == "reply_timeout":
             add("error", "reply_timeout", tid, "no reply before the timeout")
+        elif name == "llm_incomplete":
+            add("error", "llm_cut_short", tid, f"the reply stopped for {e.get('reason')}; a tool call in it was dropped (ADR-059)")
         elif name == "spend_cap_reached":
             add("error", "spend_cap", tid, f"{e.get('provider')} reached its daily cap")
         elif name == "tts_cleared" and e.get("timed_out"):

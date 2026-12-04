@@ -34,8 +34,9 @@ DOCUMENT_TOOLS = ("local_search", "search_document", "list_documents", "read_doc
 WEB_TOOLS = ("search", "fetch_content", "get_weather")
 # And the workspace tools to build a page from what it found (ADR-056), with commands and
 # background services in the sandbox for a page that needs a server (ADR-057). Never send_file.
-# Running, opening, and publishing still ask for a spoken yes.
-BUILD_TOOLS = ("list_files", "read_file", "write_file", "edit_file", "grep", "check_page",
+# Running, opening, and publishing still ask for a spoken yes. export_table writes a page's data
+# straight from SQL, so the model never types rows (ADR-059).
+BUILD_TOOLS = ("list_files", "read_file", "write_file", "edit_file", "export_table", "grep", "check_page",
                "bash", "serve", "serve_status", "open_in_browser", "open_served_page",
                "publish_site", "open_published_site")
 RESEARCH_TOOLS = (*DOCUMENT_TOOLS, *WEB_TOOLS, *BUILD_TOOLS)

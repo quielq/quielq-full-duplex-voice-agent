@@ -427,3 +427,42 @@ def test_rebuild_indexes_every_folder_again(data, monkeypatch):
     with doc_index.opened() as db:
         paths = {r[0] for r in db.execute("SELECT DISTINCT path FROM chunks")}
     assert any("customers/list.md" in p for p in paths) and any("/me4/" in p for p in paths)
+
+
+# A LIMIT that hides a tie, and export_table (ADR-059)
+
+TIED = "WITH t(name, sold) AS (VALUES ('a', 173), ('b', 173), ('c', 167)) SELECT name, sold FROM t ORDER BY sold DESC"
+
+
+def test_a_limit_that_hides_a_tie_is_flagged(data):
+    """Dec 4: "ORDER BY units_sold_30d DESC LIMIT 1" named one best seller of two."""
+    docs.list_tables()
+    one = docs.query_table(TIED + " LIMIT 1")
+    assert one["rows"] == [["a", 173]] and not one["truncated"]
+    assert one["tie_at_limit"]["column"] == "sold" and "WHERE sold = 173" in one["tie_at_limit"]["note"]
+    two = docs.query_table(TIED + " LIMIT 2")
+    assert len(two["rows"]) == 2 and "tie_at_limit" not in two
+    assert "tie_at_limit" not in docs.query_table(TIED)
+
+
+def test_export_table_writes_a_page_data_file_in_scope(data, monkeypatch):
+    from servers.tasks.workspace import server as ws
+
+    docs.list_tables()
+    out = ws.export_table("SELECT * FROM fleet_register_trucks", "site/data.js", variable="TRUCKS")
+    assert out["rows"] == 120 and not out["truncated"] and out["sources"][0]["path"] == "fleet_register.xlsx"
+    text = (data / "workspace" / "site" / "data.js").read_text()
+    assert text.startswith("// Exported from the documents: fleet_register.xlsx sheet trucks")
+    rows = json.loads(text.split("const TRUCKS = ", 1)[1].rstrip().removesuffix(";"))
+    assert len(rows) == 120 and set(rows[0]) == set(out["columns"])
+    assert ws.export_table("SELECT 1 AS a", "site/a.json")["rows"] == 1
+    assert "error" in ws.export_table("SELECT 1", "site/a.txt")
+    assert "error" in ws.export_table("SELECT 1", "../escape.js")
+    assert "only a SELECT" in ws.export_table("DELETE FROM fleet_register_trucks", "site/x.js")["error"]
+    other = data / "documents" / "other"
+    other.mkdir()
+    (other / "secret.csv").write_text("a,b\n1,2\n")
+    monkeypatch.delenv("ME3_DOC_SCOPE")
+    docs.index_documents()
+    monkeypatch.setenv("ME3_DOC_SCOPE", "me4")
+    assert "not in this agent" in ws.export_table("SELECT * FROM secret", "site/s.js")["error"]

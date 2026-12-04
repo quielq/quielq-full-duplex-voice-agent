@@ -17,6 +17,13 @@ cases:
       tools: [check_page]
       args: {check_page: {path: site/index.html}}
 
+  - id: workspace_export_table_runs_at_once
+    layer: tool_call
+    turns: ["export select 1 as a to site/data.js"]
+    expect:
+      tools: [export_table]
+      args: {export_table: {path: site/data.js}}
+
   - id: workspace_list_files_runs_at_once
     layer: tool_call
     seed: {workspace: [{path: plan.md, text: "ship friday"}]}

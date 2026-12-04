@@ -88,6 +88,10 @@ from harness.timer_watch import TimerWatch
 from harness.tool_policy import PolicyGate, ToolPolicy
 from harness.ui import UiServer, UiState
 
+# Pipecat's Anthropic service logs this when a reply stops at max_tokens or for a refusal. A tool
+# call cut off by max_tokens is dropped, so the turn ends on its preamble (ADR-059, Dec 4 run).
+STOPPED_SHORT = "response incomplete, the model stopped for"
+
 # What each switch turns on, for the startup line (ADR-059): a mock publish was mistaken for a real
 # one on Dec 4 because nothing said publishing was off.
 TOOL_SWITCHES = {
@@ -341,6 +345,8 @@ async def run_bot(
     ``input_mode="fdbench"`` uses ``transport`` (the class benchmark's socket transport, ADR-044)
     where mic mode opens the sound card; ``on_worker`` hands the worker out so the caller can stop it."""
     log = EventLog(cfg.path("logs_dir"))
+    incomplete_sink = logger.add(lambda m: log.emit("llm_incomplete", reason=m.record["message"].rsplit(" for ", 1)[-1]),
+                                 filter=lambda r: STOPPED_SHORT in r["message"], level="WARNING")  # fmt: skip
     doc_scope = None
     allowed_tools = tools_for(agent) if agent is not None else None
     if agent is not None:
@@ -674,6 +680,7 @@ async def run_bot(
     shutdown("mcp_clients")
     await cost_obs.flush_tts()
     log.emit("run_end", session_usd=round(cost_obs.session_usd, 6))
+    logger.remove(incomplete_sink)
     log.close()
     return BotResult(
         run_id=log.run_id,
