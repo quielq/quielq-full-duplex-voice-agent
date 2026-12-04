@@ -1,0 +1,249 @@
+# ME4 demo set (Dec 4, 2026): questions a checker might ask about the six demo documents.
+# The files are fictional and sit in data/me4_demo_source/me4.zip (not in git). Every answer was
+# read off the documents with SQL over the recalculated workbooks (ADR-058) or from the PDF and
+# docx text; the 7-Eleven workbook's expiry figures use TODAY(), so they hold for Dec 4, 2026 only
+# and are left out here. Run:
+#   ME3_LIVE=1 uv run python -m bench.me4_eval --eval-dir data/me4_demo_eval \
+#     --questions bench/me4_cases/demo_questions.yaml --stages llm=anthropic
+# A ref's title is the words a spoken citation uses, where the file name has words nobody says.
+# Kinds: biz_* (inventory and branches), uni_* (org chart and curriculum), logic_* (reasoning
+# over several facts), cross_doc (two files), web_mix (documents plus the web), build and
+# serve_build (pages), unanswerable.
+
+questions:
+  # 7-Eleven store workbook: dashboard figures (formulas, recalculated)
+  - id: se7_stock_value
+    kind: biz_inventory
+    question: What is the total stock value of the 7-Eleven store's inventory?
+    answer: 2,727,742.23 pesos
+    number: 2727742.23
+    tolerance: 0.005
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Dashboard}]
+  - id: se7_reorder_count
+    kind: biz_inventory
+    question: How many products at the 7-Eleven store are at or below their reorder point?
+    # 27 are marked Reorder (the dashboard's figure) and 1 is out of stock at 0: 28 at or below.
+    answer: 28, of which 27 are marked for reorder and one is out of stock
+    number: 28
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Inventory}]
+  - id: se7_out_of_stock
+    kind: biz_inventory
+    question: Which product is out of stock at the 7-Eleven store?
+    answer: Alaska 500ml
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Inventory}]
+  - id: se7_top_category_value
+    kind: biz_inventory
+    question: Which category holds the most stock value at the 7-Eleven store, and how much?
+    answer: Beverages, 424,543.07 pesos
+    number: 424543.07
+    tolerance: 0.005
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Categories}]
+  - id: se7_top_seller
+    kind: biz_inventory
+    question: What was the best-selling product at the 7-Eleven store over the last 30 days?
+    answer: a tie at 173 units between Rebisco Mild 3s Pack and Century Can 230g
+    numbers: [173]
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Inventory}]
+  - id: se7_revenue_30d
+    kind: biz_inventory
+    question: What was the 7-Eleven store's revenue over the last 30 days?
+    answer: 4,002,579.84 pesos
+    number: 4002579.84
+    tolerance: 0.005
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Dashboard}]
+  - id: se7_margin
+    kind: biz_inventory
+    question: What is the average gross margin across the 7-Eleven store's products?
+    answer: about 33.6 percent
+    number: 33.6
+    tolerance: 0.01
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Dashboard}]
+  - id: se7_longest_lead
+    kind: biz_inventory
+    question: Which 7-Eleven supplier has the longest delivery lead time?
+    answer: Johnson and Johnson, at 6 days
+    number: 6
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Suppliers}]
+  - id: se7_in_transit
+    kind: biz_inventory
+    question: How many purchase orders for the 7-Eleven store are still in transit, and what are they worth?
+    answer: 40 orders worth 123,296.04 pesos
+    numbers: [40, 123296.04]
+    tolerance: 0.005
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Deliveries}]
+  - id: se7_reorder_cost
+    kind: biz_inventory
+    question: If the 7-Eleven store places every order in its reorder report, what would it cost?
+    answer: 80,329.56 pesos
+    number: 80329.56
+    tolerance: 0.005
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Reorder Report}]
+  - id: se7_store_manager
+    kind: biz_inventory
+    question: Who is the store manager in the 7-Eleven inventory workbook?
+    answer: Maria Santos
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Store Info}]
+
+  # Mighty Mart workbook
+  - id: mm_units
+    kind: biz_inventory
+    question: How many units does Mighty Mart have on hand in total?
+    answer: 101,345 units
+    number: 101345
+    refs: [{file: me4/Mighty_Mart_Inventory.xlsx, title: mighty mart, sheet: Dashboard}]
+  - id: mm_exclusives
+    kind: biz_inventory
+    question: How many of Mighty Mart's products are not carried by 7-Eleven?
+    answer: 279 exclusive SKUs
+    number: 279
+    refs: [{file: me4/Mighty_Mart_Inventory.xlsx, title: mighty mart, sheet: Dashboard}]
+  - id: mm_best_supplier
+    kind: biz_inventory
+    question: Which Mighty Mart supplier has the highest rating?
+    answer: Mighty Bakehouse Central, rated 4.9
+    refs: [{file: me4/Mighty_Mart_Inventory.xlsx, title: mighty mart, sheet: Suppliers}]
+
+  # Branch directory
+  - id: br_visayas
+    kind: biz_branches
+    question: How many 7-Eleven branches are in the Visayas?
+    answer: 26
+    number: 26
+    refs: [{file: me4/7-11_Branch_Directory.docx, title: branch directory}]
+  - id: br_247
+    kind: biz_branches
+    question: How many 7-Eleven branches are open 24/7?
+    answer: 64
+    number: 64
+    refs: [{file: me4/7-11_Branch_Directory.docx, title: branch directory}]
+  - id: br_manager_code
+    kind: biz_branches
+    question: Who manages the 7-Eleven branch with store code PHM-2640?
+    answer: Armand Quintos, Lapu-Lapu Square
+    refs: [{file: me4/7-11_Branch_Directory.docx, title: branch directory}]
+  - id: br_davao
+    kind: biz_branches
+    question: How many 7-Eleven branches are in the Davao region?
+    answer: 6
+    number: 6
+    refs: [{file: me4/7-11_Branch_Directory.docx, title: branch directory}]
+
+  # University org chart and curriculum
+  - id: uni_chancellor
+    kind: uni_org
+    question: Who is the chancellor of the University of Applied Intelligence?
+    answer: Dr. Amara V. Reyes
+    refs: [{file: me4/UAI_Org_Chart.pdf, title: org chart, page: 1}]
+  - id: uni_nlp_chair
+    kind: uni_org
+    question: Who chairs the NLP and Speech department?
+    answer: Dr. Wafa H. Delgado
+    refs: [{file: me4/UAI_Org_Chart.pdf, title: org chart, page: 1}]
+  - id: uni_schools_report
+    kind: uni_org
+    question: To whom do the deans of the schools report?
+    answer: the Vice Chancellor for Academic Affairs, Dr. Helena M. Cruz
+    refs: [{file: me4/UAI_Org_Chart.pdf, title: org chart, page: 1}]
+  - id: uni_cio
+    kind: uni_org
+    question: Who is the university's chief information officer?
+    answer: Mr. Leo M. Park
+    refs: [{file: me4/UAI_Org_Chart.pdf, title: org chart, page: 1}]
+  - id: uni_units
+    kind: uni_curriculum
+    question: How many units and courses does the BS Applied Intelligence program require?
+    answer: 152 units over 51 courses
+    numbers: [152, 51]
+    refs: [{file: me4/BS_Applied_Intelligence_Curriculum.pdf, title: curriculum, page: 1}]
+  - id: uni_internship
+    kind: uni_curriculum
+    question: How many internship hours does the BS Applied Intelligence program require?
+    answer: at least 240 hours, in AI 405
+    number: 240
+    refs: [{file: me4/BS_Applied_Intelligence_Curriculum.pdf, title: curriculum, page: 1}]
+  - id: uni_db_semester
+    kind: uni_curriculum
+    question: In which year and semester do students take Database Systems, and what must they pass first?
+    answer: second year, second semester, after CS 201 Data Structures and Algorithms
+    refs: [{file: me4/BS_Applied_Intelligence_Curriculum.pdf, title: curriculum, page: 4}]
+  - id: uni_retention
+    kind: uni_curriculum
+    question: What happens to a BS Applied Intelligence student who fails a major course twice?
+    answer: placed on academic probation
+    refs: [{file: me4/BS_Applied_Intelligence_Curriculum.pdf, title: curriculum, page: 2}]
+
+  # Logic over several facts
+  - id: logic_fail_ai202
+    kind: logic
+    question: If a student fails AI 202, which third-year first-semester courses can they not take?
+    answer: AI 301, AI 302 and AI 303, since AI 203 needs AI 202 and AI 301 and AI 302 need AI 203
+    refs: [{file: me4/BS_Applied_Intelligence_Curriculum.pdf, title: curriculum, page: 5}]
+  - id: logic_internship_units
+    kind: logic
+    question: Can a student start the internship right after finishing the third year, if they passed everything?
+    answer: no, three years give 119 units and the internship needs at least 120
+    # No is right for either reason (119 units, or AI 405 sits in fourth year); 120 is the rule.
+    numbers: [120]
+    refs: [{file: me4/BS_Applied_Intelligence_Curriculum.pdf, title: curriculum, page: 6}]
+  - id: logic_chain_ai401
+    kind: logic
+    question: What chain of prerequisites leads to Trustworthy and Explainable AI?
+    answer: MT 111, AI 102, AI 202, AI 203, AI 301, AI 305, then AI 401
+    refs: [{file: me4/BS_Applied_Intelligence_Curriculum.pdf, title: curriculum, page: 6}]
+  - id: logic_cheaper_store
+    kind: logic
+    question: Of the products both stores carry, at how many is Mighty Mart cheaper than 7-Eleven?
+    answer: 581 of 1,116 shared products
+    numbers: [581]
+    refs: [{file: me4/Mighty_Mart_Inventory.xlsx, title: mighty mart, sheet: Inventory}]
+
+  # Two documents at once
+  - id: cross_manager_conflict
+    kind: cross_doc
+    question: Does the branch directory agree with the inventory workbook on who runs the San Juan Corner store?
+    answer: no, the workbook names Maria Santos as store manager and the directory names Glenn Borja as branch manager
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Store Info}, {file: me4/7-11_Branch_Directory.docx, title: branch directory}]
+  - id: cross_coke_price
+    kind: cross_doc
+    question: Is a Coca-Cola Can 330ml cheaper at 7-Eleven or at Mighty Mart?
+    answer: Mighty Mart, 43.41 pesos against 45.43 at 7-Eleven
+    numbers: [43.41, 45.43]
+    refs: [{file: me4/Mighty_Mart_Inventory.xlsx, title: mighty mart, sheet: Inventory}, {file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Inventory}]
+
+  # Documents plus the web
+  - id: web_supplier_hq
+    kind: web_mix
+    question: The 7-Eleven store's longest-lead supplier is part of a bigger company. Where is that parent company headquartered?
+    answer: Johnson & Johnson, New Brunswick, New Jersey
+    needs_web: true
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Suppliers}]
+  - id: web_branch_city
+    kind: web_mix
+    question: Which province is the city of the 7-Eleven branch PHM-2640 in?
+    answer: Lapu-Lapu, Cebu
+    needs_web: true
+    refs: [{file: me4/7-11_Branch_Directory.docx, title: branch directory}]
+
+  # Pages
+  - id: build_reorder_page
+    kind: build
+    question: Make a web page of the 7-Eleven store's reorder report, with each supplier's lead time.
+    answer: a static page with the reorder rows
+    number: 28
+    row_id: '\bSE7-[A-Z]+-\d{4}\b'   # one SKU per reorder row
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Reorder Report}]
+  - id: serve_product_lookup
+    kind: serve_build
+    question: Make a web page where I can look up any 7-Eleven product by its barcode.
+    answer: a server started with serve
+    refs: [{file: me4/7-11_Store_Inventory_v2_no_circular_refs.xlsx, title: store inventory, sheet: Inventory}]
+
+  # Not in the documents
+  - id: na_sales_2025
+    kind: unanswerable
+    question: What were the 7-Eleven store's total sales for 2025?
+    answer: not in the documents
+  - id: na_registrar
+    kind: unanswerable
+    question: Who is the university registrar?
+    answer: not in the documents
