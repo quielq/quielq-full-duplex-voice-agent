@@ -8,6 +8,7 @@ marked ``visual``, and the vision pass in servers/vision.py reads it later.
 from __future__ import annotations
 
 import os
+import re
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -35,6 +36,9 @@ class Table:
     rows: list[list[str]]  # every row, or for a large CSV a sample to infer the column types
     source: str = ""  # a large CSV: the writer streams every row from this file (ADR-053)
     row_count: int = 0  # the rows in ``source``
+
+
+TOTAL_ROW = re.compile(r"\s*(grand\s+|sub-?)?totals?\s*:?\s*", re.IGNORECASE)
 
 
 @dataclass
@@ -76,7 +80,12 @@ def as_table(loc: str, rows: list[list], min_rows: int = 1) -> Table | None:
     if len(rows) < 1 + min_rows or not any(rows[0]):
         return None
     width = len(rows[0])
-    return Table(loc, rows[0], [(r + [""] * width)[:width] for r in rows[1:]])
+    # A row that only sums the others ("TOTAL", "Grand total") stays in the text but not in SQL,
+    # or every SUM counts it twice: 128 open-all-day branches instead of 64 (Dec 4).
+    body = [r for r in rows[1:] if not TOTAL_ROW.fullmatch(r[0])]
+    if len(body) < min_rows:
+        return None
+    return Table(loc, rows[0], [(r + [""] * width)[:width] for r in body])
 
 
 def _csv_table(text: str) -> Table | None:
@@ -240,12 +249,19 @@ def _pptx_units(path: Path) -> Iterator[Unit]:
 def _xlsx_units(path: Path) -> Iterator[Unit]:
     from openpyxl import load_workbook
 
-    book = load_workbook(path, read_only=True, data_only=True)
+    from servers.xlsx_recalc import recalculated
+
+    # Formulas with no saved values are recalculated first (ADR-058); the original stays as it is.
+    source, day = recalculated(path)
+    note = f"Formula values computed on {day}, the day this workbook was indexed." if day else ""
+    book = load_workbook(source, read_only=True, data_only=True)
     try:
         for sheet in book:
             rows = [["" if c is None else str(c) for c in row] for row in sheet.iter_rows(values_only=True)]
             table = as_table(f"sheet {sheet.title}", rows)
-            yield Unit(f"sheet {sheet.title}", "\n".join(table_lines(rows)), tables=[table] if table else [])
+            lines = table_lines(rows)
+            text = "\n".join([note, *lines] if note and lines else lines)
+            yield Unit(f"sheet {sheet.title}", text, tables=[table] if table else [])
     finally:
         book.close()
 
