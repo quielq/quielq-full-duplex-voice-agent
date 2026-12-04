@@ -182,7 +182,12 @@ class RuleBasedLLMService(LLMService):
         text = _text_of(last) if role == "user" else ""
         low = (text or "").lower()
         if (text or "").startswith(RESULT_NOTE_PREFIX):
-            await self._stream("That's finished.")
+            if "only as a mock" in text:
+                await self._stream("That's switched off here, so it didn't really happen.")
+            elif "failed" in text:
+                await self._stream("That didn't work.")
+            else:
+                await self._stream("That's finished.")
             return
         if await self._tool_rule(context, low):
             return
