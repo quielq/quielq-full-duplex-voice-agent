@@ -13,6 +13,7 @@ from harness.mcp_tools import _server_env
 from harness.tool_policy import readback_text
 from servers import common
 from servers.tasks.workspace import server as workspace
+from tests.test_tool_servers import FakeOpener
 
 TOKEN = "github_pat_test_only_not_real"
 REPO = "quielq/me3-sites"
@@ -217,7 +218,7 @@ def browser(monkeypatch):
     monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "hidden")
     seen = {"up": []}
-    monkeypatch.setattr(workspace.subprocess, "run", lambda argv, env, **kw: seen.update(argv=argv, env=env, kw=kw))
+    monkeypatch.setattr(workspace.subprocess, "Popen", FakeOpener(seen))
     monkeypatch.setattr(workspace, "_site_is_up", lambda url: seen["up"].append(url) or True)
     return seen
 
@@ -247,7 +248,7 @@ def test_a_mock_publish_leaves_nothing_to_open(browser):
 def test_opening_is_a_mock_until_the_workspace_is_live(live, monkeypatch):
     _site()
     workspace.publish_site("site", "demo")
-    monkeypatch.setattr(workspace.subprocess, "run", lambda *a, **k: pytest.fail("the opener ran"))
+    monkeypatch.setattr(workspace.subprocess, "Popen", lambda *a, **k: pytest.fail("the opener ran"))
     monkeypatch.setattr(workspace, "_site_is_up", lambda url: pytest.fail("the network was used"))
     assert workspace.open_published_site("demo")["ran"] is False
 
@@ -274,6 +275,24 @@ def test_the_wait_asks_again_until_the_page_answers(monkeypatch):
     monkeypatch.setattr(workspace.time, "sleep", lambda s: None)
     assert workspace._site_is_up("https://quielq.github.io/me3-sites/demo/") is True
     assert len(asked) == 3
+
+
+def test_the_wait_for_pages_ends_well_under_the_policy_timeout(monkeypatch):
+    """Six tries with no deadline could take 41 s against a 30 s policy timeout, so the harness
+    said it failed and the server opened the page anyway (ADR-060)."""
+    clock = {"t": 0.0}
+    monkeypatch.setattr(workspace.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(workspace.time, "sleep", lambda s: clock.update(t=clock["t"] + s))
+
+    def handler(request):
+        clock["t"] += workspace.SITE_UP_TIMEOUT_S  # every answer is as slow as allowed
+        return httpx.Response(404)
+
+    real = httpx.Client
+    monkeypatch.setattr(workspace.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    assert workspace._site_is_up("https://quielq.github.io/me3-sites/demo/") is False
+    timeout = POLICY["tools"]["open_published_site"]["timeout_s"]
+    assert clock["t"] + workspace.OPENER_WAIT_S < timeout - 5
 
 
 def test_the_harness_reads_back_the_site_before_opening():

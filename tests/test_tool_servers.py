@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import subprocess
+
 import pytest
 
 from harness.mcp_tools import _server_env
@@ -341,22 +343,18 @@ def test_send_file_goes_only_to_the_outbox(data):
 
 
 def test_open_in_browser_is_a_mock_until_switched_on(data, monkeypatch):
-    calls = []
-    monkeypatch.setattr(workspace.subprocess, "run", lambda *a, **k: calls.append(a))
+    seen = {}
+    monkeypatch.setattr(workspace.subprocess, "Popen", FakeOpener(seen))
     workspace.write_file("a.html", "<h1>hi</h1>")
     assert workspace.open_in_browser("a.html")["ran"] is False
-    assert calls == []
+    assert seen == {}
 
 
 def test_open_in_browser_gets_one_file_and_no_secrets(data, monkeypatch):
     monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
     monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "hidden")
     seen = {}
-
-    def run(argv, env, **kw):
-        seen.update(argv=argv, env=env, shell=kw.get("shell", False))
-
-    monkeypatch.setattr(workspace.subprocess, "run", run)
+    monkeypatch.setattr(workspace.subprocess, "Popen", FakeOpener(seen))
     workspace.write_file("a b.HTML", "<h1>hi</h1>")
     assert workspace.open_in_browser("a b.HTML") == {"opened": "a b.HTML"}
     assert Path(seen["argv"][0]).name in ("open", "xdg-open") and len(seen["argv"]) == 2
@@ -369,7 +367,7 @@ def test_open_in_browser_gets_one_file_and_no_secrets(data, monkeypatch):
 ])  # fmt: skip
 def test_open_in_browser_refuses_all_but_workspace_html(data, monkeypatch, path, error):
     monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
-    monkeypatch.setattr(workspace.subprocess, "run", lambda *a, **k: pytest.fail("the opener ran"))
+    monkeypatch.setattr(workspace.subprocess, "Popen", lambda *a, **k: pytest.fail("the opener ran"))
     workspace.write_file("note.txt", "hi")
     workspace.write_file("run.command", "hi")
     assert error in workspace.open_in_browser(path)["error"]
@@ -385,13 +383,19 @@ def test_open_in_browser_refuses_a_symlink_out_of_the_workspace(data, tmp_path_f
 
 def test_a_failed_opener_is_an_error(data, monkeypatch):
     monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
-
-    def fail(argv, **kw):
-        raise workspace.subprocess.CalledProcessError(1, argv)
-
-    monkeypatch.setattr(workspace.subprocess, "run", fail)
+    monkeypatch.setattr(workspace.subprocess, "Popen", FakeOpener({}, code=1))
     workspace.write_file("a.html", "hi")
     assert "could not be opened" in workspace.open_in_browser("a.html")["error"]
+
+
+def test_an_opener_still_running_counts_as_opened(data, monkeypatch):
+    """xdg-open can stay open as long as the browser it started: that page is open (ADR-060)."""
+    monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    seen = {}
+    monkeypatch.setattr(workspace.subprocess, "Popen", FakeOpener(seen, code=None))
+    workspace.write_file("a.html", "hi")
+    assert workspace.open_in_browser("a.html") == {"opened": "a.html"}
+    assert seen["kw"]["start_new_session"] is True
 
 
 def test_live_bash_gets_no_secrets(monkeypatch):
@@ -736,3 +740,20 @@ def test_check_page_flags_a_fixed_address_on_this_machine(data):
     assert workspace.check_page("ships/index.html")["ok"]
     (site / "index.html").write_text(head + '<script>fetch("http://localhost/api")</script></body></html>')
     assert "index.html calls http://localhost/api" in workspace.check_page("ships/index.html")["problems"][0]
+
+
+class FakeOpener:
+    """Stands in for the opener's Popen. code None means it is still running, as xdg-open does
+    while the browser it started is open."""
+
+    def __init__(self, seen: dict, code: int | None = 0):
+        self.seen, self.code = seen, code
+
+    def __call__(self, argv, env=None, **kw):
+        self.seen.update(argv=argv, env=env, kw=kw, shell=kw.get("shell", False))
+        return self
+
+    def wait(self, timeout=None):
+        if self.code is None:
+            raise subprocess.TimeoutExpired("opener", timeout)
+        return self.code
