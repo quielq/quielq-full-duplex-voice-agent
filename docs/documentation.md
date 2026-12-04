@@ -20,7 +20,7 @@ The project's documents, sorted by Diátaxis kind. A new document goes in one ki
 
 | Kind | Purpose | Documents |
 |---|---|---|
-| Tutorial | Get a newcomer to a first working run | `docs/quickstart-mac.md`, `docs/quickstart-pi.md` |
+| Tutorial | Get a newcomer to a first working run | `docs/quickstart-mac.md`, `docs/quickstart-pi.md`, with `docs/quickstart-details.md` |
 | How-to | Do one task | `docs/live-demo.md`, `docs/me4-checking-day.md`, the command list in `CLAUDE.md` |
 | Reference | Look a fact up | `docs/switches.md` (every on/off switch), `docs/tools.md` (every tool and its guardrails), `docs/codebase.md` (layout), `configs/*.yaml` with their comments |
 | Explanation | Why it is built this way | `docs/research.md`, `docs/architecture.md`, `docs/decisions/` (ADRs), `docs/evals.md`, `docs/privacy.md`, this page |
