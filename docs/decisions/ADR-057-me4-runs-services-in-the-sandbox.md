@@ -110,7 +110,16 @@ Quiel approved the fix ("Yes, fix it"):
 - **The eval starts with an empty workspace.** `fresh_workspace` in `bench/me4_eval.py` moves what earlier runs left to `data/me4_eval/workspace_archive/<run>`, and deletes nothing. The r4 projects are in `data/me4_eval_workspace_before_r5`.
 - **The grader** takes "nothing in the documents" and "found no" as a plain no. Rescored with no spend, the r5 run is 76 of 78.
 
-Five live r6 runs of `serve_build_56` with the check (runs `20261204-185332` to `-185535`, $0.030): 5 of 5 right. The check fired in three of them, and each time the agent wrote the files and called `serve` again in the same reply. The last server, started by hand outside the sandbox, served its page and returned the right row for `BF-100004` from `api/shipments/<id>`, a relative path. The other 77 questions have not run on r6.
+Five live r6 runs of `serve_build_56` with the check (runs `20261204-185332` to `-185535`, $0.030): 5 of 5 right. The check fired in three of them, and each time the agent wrote the files and called `serve` again in the same reply. The last server, started by hand outside the sandbox, served its page and returned the right row for `BF-100004` from `api/shipments/<id>`, a relative path. 
+### Full live run of r6 (Dec 4, 2026)
+
+Haiku 5.5, prompt r6, Tavily search, all 78 questions on an empty workspace (run `20261204-190228-anthropic`, $0.065).
+
+- **Answers:** 76 of 78, the same questions as r4 (no question better or worse); against r5 rescored, one better and one worse. The misses are the two on the 908-page scan: which report it is, and where the Cebu report starts. r5 got the second right once.
+- **The server page:** right again. The agent checked `serve_status` and `list_files`, wrote four files, then started the server with `serve`.
+- **Citations:** 61 of 78, against 63 for r4 (-2.6 points, 95 percent interval -10.1 to +4.9) and 65 for r5 (-5.1 points, -12.3 to +2.1). Neither interval excludes zero.
+- **Source choice:** 6 of 7. On `org_not_web_52` ("look up online when the board votes on the electric truck pilot") the agent searched the web first, said so, then answered from the documents. The answer is right; the order breaks the r3 rule. Earlier runs had 7 of 7, and r6 did not change that part of the prompt.
+- **Speed:** first audio p50 1.8 s, within 30 ms of r4 and r5.
 
 ## Sources
 
