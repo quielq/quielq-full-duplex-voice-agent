@@ -104,3 +104,18 @@ def test_a_voice_with_no_markup_says_the_word_as_written():
             return None
 
     assert pronunciations(Plain, {"Quiel": "kiˈjɛl"}) == ([], {})
+
+
+def test_an_agent_adds_its_documents_names_to_the_keyterms(tmp_path, monkeypatch):
+    """Dec 4: Flux wrote "this might be more" for Mighty Mart (ADR-059)."""
+    from harness.agents import AgentStore
+
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test-only")
+    cfg = load_config("mac")
+    cfg.providers["stages"]["stt"] = "deepgram_flux"
+    me4 = AgentStore(tmp_path, cfg.providers).builtins()["me4"]
+    assert "Mighty Mart" in me4.keyterms
+    stt = providers.build_stt(cfg.providers, _ledger(cfg, tmp_path), keyterms=[*me4.keyterms, "Quiel"])
+    terms = list(stt._settings.keyterm)
+    assert terms[: len(load_owner().keyterms)] == list(load_owner().keyterms) and "Mighty Mart" in terms
+    assert terms.count("Quiel") == 1

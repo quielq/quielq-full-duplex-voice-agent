@@ -348,6 +348,7 @@ async def run_bot(
     incomplete_sink = logger.add(lambda m: log.emit("llm_incomplete", reason=m.record["message"].rsplit(" for ", 1)[-1]),
                                  filter=lambda r: STOPPED_SHORT in r["message"], level="WARNING")  # fmt: skip
     doc_scope = None
+    stt_terms = tuple(agent.keyterms) if agent is not None else ()
     allowed_tools = tools_for(agent) if agent is not None else None
     if agent is not None:
         log.emit("agent", id=agent.id, kind=agent.kind, model=agent.model, documents=agent.documents,
@@ -501,7 +502,7 @@ async def run_bot(
             # Headline latency comes from these sample-level marks (ADR-036).
             OutputVoiceTap(log.emit).attach(transport.output())
             stamp_capture(transport.input())
-            stt = build_stt(cfg.providers, ledger, interrupt=stt_interrupts, forced=forced, voice=voice)
+            stt = build_stt(cfg.providers, ledger, interrupt=stt_interrupts, forced=forced, voice=voice, keyterms=stt_terms)
             front = [transport.input(), InputVoiceTap(log.emit, adaptive=True), mic_gate, _vad(cfg), stt,
                      gate, *echo_procs, *address_procs, *duck_procs]  # fmt: skip
             back = [*filler_procs, clips, transport.output()]
@@ -511,14 +512,14 @@ async def run_bot(
             trace_writes(transport.output(), hops)
             # No sound card: frames carry no capture stamps, and output has no device latency.
             OutputVoiceTap(log.emit, device_latency_s=0.0).attach(transport.output())
-            stt = build_stt(cfg.providers, ledger, interrupt=stt_interrupts, forced=forced, voice=voice)
+            stt = build_stt(cfg.providers, ledger, interrupt=stt_interrupts, forced=forced, voice=voice, keyterms=stt_terms)
             front = [transport.input(), InputVoiceTap(log.emit, adaptive=True), mic_gate, _vad(cfg), stt,
                      gate, *echo_procs, *address_procs, *duck_procs]  # fmt: skip
             back = [*filler_procs, clips, transport.output()]
         elif input_mode == "wav":
             source = ScriptedMicSource(segments or [Segment(wav)], on_event=log.emit)
             stt = build_stt(cfg.providers, ledger, script=stt_script or [say], interrupt=stt_interrupts,
-                            forced=forced, voice=voice)  # fmt: skip
+                            forced=forced, voice=voice, keyterms=stt_terms)  # fmt: skip
             front = [source, InputVoiceTap(log.emit), mic_gate, _vad(cfg), stt, gate, *echo_procs, *address_procs,
                      *duck_procs]  # fmt: skip
             output = PacedNullOutputTransport(

@@ -178,6 +178,7 @@ class Agent:
     documents: list[str] = field(default_factory=list)
     description: str = ""
     builtin: bool = True
+    keyterms: list[str] = field(default_factory=list)  # built-in agents only: words Flux should know (ADR-059)
 
     def public(self) -> dict:
         return asdict(self)
@@ -210,7 +211,7 @@ class AgentStore:
         agents = {}
         for a in raw if isinstance(raw, list) else []:
             try:
-                agent = Agent(**{**a, "builtin": False})
+                agent = Agent(**{**a, "builtin": False, "keyterms": []})  # the builder grants none
                 self._check(agent)
             except (TypeError, AgentError):
                 continue  # a hand-edited file must not stop the bot

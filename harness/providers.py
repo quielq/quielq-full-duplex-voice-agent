@@ -69,8 +69,10 @@ def build_stt(
     interrupt: bool = True,
     forced: bool = False,
     voice: dict | None = None,
+    keyterms: Sequence[str] = (),
 ):
-    """``interrupt=False`` stops a turn-detecting STT (Flux) from interrupting the bot itself,
+    """``keyterms`` are the agent's own words for Flux, such as its documents' store and company
+    names, added to the owner's (ADR-059). ``interrupt=False`` stops a turn-detecting STT (Flux) from interrupting the bot itself,
     so the DuckingProcessor can decide instead. ``forced`` leaves ending the turn to Smart
     Turn (ADR-019), so Flux must not end one by itself or predict one. ``voice`` holds the
     MCP transport, data folder, and event log for the voice servers (ADR-032)."""
@@ -95,10 +97,10 @@ def build_stt(
             service = ForcedEndFluxSTT
             flux = {**flux, "eot_threshold": 1.0}
             flux.pop("eager_eot_threshold", None)
-        if p.get("keyterms"):  # the owner's name and the agent's, so Flux writes them right (ADR-050)
+        if p.get("keyterms"):  # the owner's name and the agent's, so Flux writes them right (ADR-050, ADR-059)
             from harness.owner import load_owner
 
-            flux = {**flux, "keyterm": list(load_owner().keyterms)}
+            flux = {**flux, "keyterm": list(dict.fromkeys([*load_owner().keyterms, *keyterms]))}
         if relay_args:
             from harness.voice_relay import RelayedConnection
 
