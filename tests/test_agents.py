@@ -395,7 +395,7 @@ def test_a_research_agent_starts_docs_knowledge_and_workspace_scoped(cfg, store,
                                 handle_sigint=False, agent=store.get("me4")))  # fmt: skip
     assert set(seen["servers"]) == {"docs", "knowledge", "workspace"} and seen["scope"] == ["me4"]
     agent_event = next(e for e in emitted if e["event"] == "agent")
-    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r7"
+    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r8"
 
 
 async def test_a_typed_line_needs_a_session_and_stays_short_and_same_site(tmp_path):
