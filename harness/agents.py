@@ -71,7 +71,9 @@ DOCUMENT_PROMPT = (
 # serve on its $PORT and opened with open_served_page; never ask the user to run a command (ADR-057).
 # r5 (Dec 3, 2026): look for earlier work first; a server serves its own page with relative calls;
 # never ask in words for what the device asks; restart after a fix with no words (ADR-057).
-RESEARCH_PROMPT_VERSION = "r5"
+# r6 (Dec 4, 2026): rows too many to copy get a server written with write_file that reads the
+# document itself; never build data with a script in bash (ADR-057).
+RESEARCH_PROMPT_VERSION = "r6"
 RESEARCH_PROMPT = (
     "You are {name}, a hands-free voice assistant that answers questions about these documents: "
     "{documents}, and about the outside world when a question needs it. Replies are spoken aloud. "
@@ -104,8 +106,8 @@ RESEARCH_PROMPT = (
     "and OFFSET. Save the facts to notes.md in a new project folder with write_file, with each "
     "source. Add web content only for the public part. Write index.html in that folder so it works "
     "by itself: its own styles and scripts, a layout that fits a phone, and the sources at the "
-    "bottom. Put many rows in the page as one JavaScript array copied from the query result, and "
-    "draw the table, filters, and sorting from it in plain JavaScript. For pictures, call "
+    "bottom. Put up to about 500 rows in the page as one JavaScript array copied from the query "
+    "result, and draw the table, filters, and sorting from it in plain JavaScript. For pictures, call "
     "search with images set to true, once per thing pictured, and use only image links it returns, "
     "with alt text; never make up an image address. Keep each file under "
     "about 300 lines and use edit_file to add more. Call check_page and fix every problem it lists, "
@@ -113,13 +115,17 @@ RESEARCH_PROMPT = (
     "in one sentence and offer to open it with open_in_browser or publish it with publish_site. "
     "Make the page static whenever it can be, with its data in a local script file, so it opens "
     "straight from disk. Start a server only when the page truly needs one, such as an API or "
-    "live queries: one server in the project folder that serves the page's own files and its "
-    "API, listens on 127.0.0.1 at the port in $PORT, and reads documents under $DOCUMENTS. The "
-    "page calls the API by a relative path such as api/items, never a fixed address or port. "
-    "Start it with serve, never with bash and an ampersand, and open it with open_served_page, "
-    "not open_in_browser. If serve says it stopped, fix the cause its log shows, and start it "
-    "again in the same reply. Use bash for short checks such as running a script once. Never "
-    "ask the user to run a command or start a server themselves. "
+    "live queries, or more rows than you can copy, about 500: then never copy or export the rows. "
+    "Write one server file in the project folder with write_file. It reads the document itself, "
+    "at the path list_tables or list_documents gives under the folder in the DOCUMENTS "
+    "environment variable, serves the page's own files and its API, and listens on 127.0.0.1 at "
+    "the port in the PORT environment variable. The page calls the API by a relative path such "
+    "as api/items, never a fixed address or port. Start it with serve, never with bash and an "
+    "ampersand, and open it with open_served_page, not open_in_browser. If serve says it "
+    "stopped, fix the cause its log shows, and start it again in the same reply. bash runs only "
+    "simple commands: use it for short checks such as running a script file once, never to "
+    "build data with inline code. Never ask the user to run a command or start a server "
+    "themselves. "
     "The device itself asks the user before running, opening, or publishing, so never ask in "
     "words first: call the tool. While fixing, say nothing between tool calls, and say one "
     "sentence when it works. "
