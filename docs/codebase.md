@@ -508,6 +508,7 @@ All free unless marked.
 | --- | --- |
 | `bench.doctor` | Health check: versions, keys present, caps, devices, models, sandbox. Run first |
 | `bench.run_report` | Timeline and anomalies for one run, or `--list N` for recent runs |
+| `bench.pi_logs` | Copies the Pi's `events-*.jsonl` into this Mac's `logs/`, so `run_report` reads a Pi run with the Pi off (ADR-060) |
 | `bench.cost_ledger` | Today's spend per provider |
 | `bench.latency_bench`, `bench.latency_probe` | Scripted turns, then p50, p90, p95 from audio marks (ADR-036) |
 | `bench.interruption_test` | Barge-in stop time and words over-committed |

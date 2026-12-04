@@ -45,7 +45,7 @@ Running the agent: `docs/quickstart-mac.md` and `docs/quickstart-pi.md` (command
 ```
 harness/        bot.py (entry point), agents.py, fakes, providers, MCP clients, tool policy, addressing, recovery, waiting phrase, context_window.py (last 20 turns, ADR-047), owner.py and pronounce.py (ADR-050), event log, cost observer, audio I/O, ui.py and ui_page.html (robot face), timer_watch.py, delegate_watch.py
 servers/        voice_listen/, voice_speak/ (Flux and Cartesia relays, ADR-032, plus the stubs), voice_relay.py, tasks/clock, notes, thermostat, comms, lights, music (built, mocks except clock and notes; music has Spotify, ADR-022), knowledge, docs, workspace (built, ADR-021), delegate (built on fakes, ADR-035)
-bench/          doctor.py, run_report.py, cost_ledger.py, latency_probe.py and latency_bench.py (ADR-036), interruption_test.py, voice_bridge_probe.py, voice_hop_probe.py, voice_fakes.py, task_runner.py, task_suite/cases/, fdb_adapter.py (class-benchmark entry for fd-benchmark, ADR-044, A/B switches ADR-045), fdb_judge.py (its judge inside the ledger)
+bench/          doctor.py, run_report.py, pi_logs.py, cost_ledger.py, latency_probe.py and latency_bench.py (ADR-036), interruption_test.py, voice_bridge_probe.py, voice_hop_probe.py, voice_fakes.py, task_runner.py, task_suite/cases/, fdb_adapter.py (class-benchmark entry for fd-benchmark, ADR-044, A/B switches ADR-045), fdb_judge.py (its judge inside the ledger)
 configs/        mac.yaml, pi.yaml (profiles), providers.yaml (stage selection, caps, prices), tool_policy.yaml, agents.yaml, owner.yaml (who VIA belongs to, ADR-050)
 docs/           architecture.md, codebase.md (layout, diagram, key code), switches.md (every on/off component), tools.md, research.md, privacy.md, live-demo.md, class-benchmark.md, decisions/
 assets/         fallback_wavs/, sample_documents/ (fictional, copied into data/documents when missing)
@@ -64,6 +64,7 @@ uv run python -m harness.bot --input text --agent customers --say "who manages M
 uv run python -m bench.doctor [--quick] [--offline]       # health check, no spend; run this first when anything is wrong
 uv run python -m bench.run_report [--live] [<run id>]     # timeline and anomalies for one run
 uv run python -m bench.run_report --list 20               # one line per recent run
+uv run python -m bench.pi_logs [--report]                 # copy the Pi's event logs to this Mac, so a run can be read with the Pi off (ADR-060)
 uv run python -m bench.cost_ledger                        # today's spend per provider
 uv run python -m bench.latency_probe <logs or run ids> [--last N]   # headline from audio marks, p50/p90/p95, warm-up dropped (ADR-036)
 uv run python -m bench.latency_bench --sessions 3 --turns 8          # scripted wav turns on fakes, then the probe, no spend
