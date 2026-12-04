@@ -342,7 +342,7 @@ How a zip of documents becomes something the agent can answer from (ADR-052 to A
 - **Fast pass.** `doc_index` unpacks the zip, then three parse processes read the files, cheapest first, while one writer puts the chunks into `data/docs_index.db` (SQLite FTS5, BM25). At most two parsed files per process wait for the writer, so memory stays flat. Search works from the first file written.
 - **Tables.** Every CSV, sheet, and Word or slide table also goes into `data/doc_tables.db`. `query_table` runs one read-only SELECT there, under an authorizer that allows only the agent's own tables, with a time, row, and character limit. A CSV over 1 MB streams in row by row, and only 2,000 of its rows are searchable.
 - **Vision.** Scanned pages and picture-only slides wait in the index's `vision` table. `vision.py` reads them with Haiku under the `anthropic_vision` cap, and a page the agent asks for goes first. Reads are cached by file hash, so a rebuild does not pay twice.
-- **The `me4` agent** is a research agent (`harness/agents.py`, `RESEARCH_TOOLS`): the scoped docs server plus the knowledge server for web search, fetch, and weather, never the workspace. The typed box on the face (`POST /api/say`) starts the same turn as speech.
+- **The `me4` agent** is a research agent (`harness/agents.py`, `RESEARCH_TOOLS`): the scoped docs server, the knowledge server for web search, fetch, and weather, and the workspace file, open, and publish tools for building a page (ADR-056), plus `bash`, `serve`, and `open_served_page` in the sandbox when a page needs a server (ADR-057). `doc_scope()` in `servers/common.py` scopes both the docs and workspace servers. Prompt r4 picks the source by what a fact is about: the organisation from the documents, public facts from the web. The typed box on the face (`POST /api/say`) starts the same turn as speech.
 - **Measuring it.** `bench/me4_eval.py` asks the gold questions and scores answer, citation, and time, and `bench/retrieval_bench.py` scores search alone. The method is in `docs/evals.md`.
 
 ### The voice servers (`servers/voice_speak/server.py`, `servers/voice_relay.py`)
@@ -483,7 +483,7 @@ def emit(self, event: str, **fields) -> dict:
 | `configs/mac.yaml`, `configs/pi.yaml` | The profile: audio devices by name, VAD, turn mode, barge-in mode, waiting phrase, addressing, network probes, face. Nothing else may differ between the two |
 | `configs/providers.yaml` | Which implementation each stage uses (`stt`, `llm`, `tts`, `music`), tool backends (`search`, `weather`, `fetch`, `comms`, `delegate`), daily caps, prices, the OpenRouter model list |
 | `configs/tool_policy.yaml` | Per-tool permission, undo window, timeout, read-back, guard, containment, fixed phrases |
-| `configs/agents.yaml` | The generalist, five document agents, and the `me4` research agent (ADR-055), their folders, model, and colour |
+| `configs/agents.yaml` | The generalist, five document agents, and the `me4` research agent (ADR-055, ADR-056), their folders, model, and colour |
 | `.env` | Keys only. Never committed |
 
 Per-run overrides, without editing files:

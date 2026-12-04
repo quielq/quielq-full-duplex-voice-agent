@@ -182,6 +182,47 @@ def test_a_service_can_listen_on_this_machine_only(live):
     workspace.serve("stop", "web")
 
 
+def _wait_listening(port):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.2).close()
+            return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+@darwin_only
+def test_a_served_page_opens_only_from_its_own_service(live, monkeypatch):
+    """ADR-057: serve gives the port, and open_served_page opens only what that service listens on."""
+    opened = []
+    monkeypatch.setattr(workspace, "_open", lambda url: opened.append(url))
+    monkeypatch.setattr(workspace, "SERVE_READY_S", 1.0)
+    web = workspace.serve("start", "web", 'python3 -m http.server "$PORT" --bind 127.0.0.1')
+    assert web["listening"] is True  # serve waits until it listens
+    idle = workspace.serve("start", "idle", "sleep 30")
+    assert idle["running"] and idle["listening"] is False and "$PORT" in idle["note"]
+    try:
+        assert web["address"] == f"http://127.0.0.1:{web['port']}/" and _wait_listening(web["port"])
+        assert workspace.serve_status("web")["port"] == web["port"]
+        assert workspace.open_served_page("web", "index.html") == {"opened": True, "url": web["address"] + "index.html"}
+        assert "not listening" in workspace.open_served_page("idle")["error"]
+        # A service pointed at another's port is still not the one listening there.
+        services = workspace._services()
+        services["idle"]["port"] = web["port"]
+        workspace._save_services(services)
+        assert "not listening" in workspace.open_served_page("idle")["error"]
+        assert "no service called" in workspace.open_served_page("nope")["error"]
+        assert "plain path" in workspace.open_served_page("web", "../secret")["error"]
+        assert "plain path" in workspace.open_served_page("web", "//evil.example/")["error"]
+        assert opened == [web["address"] + "index.html"]
+        assert workspace.serve("restart", "web")["port"] == web["port"]  # a restart keeps the port
+    finally:
+        workspace.serve("stop", "web")
+        workspace.serve("stop", "idle")
+
+
 @darwin_only
 def test_no_read_only_folders_does_not_open_every_read(tmp_path):
     secret = tmp_path / "secret"
@@ -234,3 +275,43 @@ def test_rm_keeps_a_copy_first(live):
     kept = [workspace.workspace_dir() / k for k in out["kept_copies"]]
     assert len(kept) == 2 and (kept[0] / "index.html").read_text() == "<p>hi</p>"
     assert kept[1].read_text() == "x"
+
+
+@darwin_only
+def test_a_script_finds_the_documents_by_documents(live):
+    """ADR-057: $DOCUMENTS is the read-only documents folder, so a server can open a document."""
+    docs = live / "documents" / "me4"
+    docs.mkdir(parents=True)
+    (docs / "a.csv").write_text("id\n1\n")
+    out = run("python3 -c \"import os; print(open(os.environ['DOCUMENTS'] + '/me4/a.csv').read())\"")
+    assert out["returncode"] == 0 and "id" in out["stdout"]
+    out = run("python3 -c \"import os; open(os.environ['DOCUMENTS'] + '/me4/b.csv', 'w')\"")
+    assert out["returncode"] != 0  # still read-only
+
+
+def test_cd_is_a_read():
+    assert check("cd site && ls").verdict == RUN
+    assert check("cd shipment-lookup && python3 server.py").words == "go to shipment-lookup, then run server.py with Python"
+
+
+@darwin_only
+def test_a_server_that_crashes_is_reported_with_its_log(live, monkeypatch):
+    """A Dec 3 live run: the server died on a wrong path, serve said it ran, and the user was asked
+    to say yes again and again. Now serve waits, and both tools return the log."""
+    monkeypatch.setattr(workspace, "_open", lambda url: pytest.fail("opened a dead service"))
+    (workspace.workspace_dir() / "server.py").write_text("import time; time.sleep(0.5); open('/nope/ships.csv')\n")
+    out = workspace.serve("start", "ships", "python3 server.py")
+    assert out["running"] is False and "FileNotFoundError" in out["log"] and "Do not offer to open it" in out["note"]
+    gone = workspace.open_served_page("ships")
+    assert "has stopped" in gone["error"] and "FileNotFoundError" in gone["log"]
+
+
+@darwin_only
+def test_each_start_gets_a_fresh_log(live, monkeypatch):
+    """ADR-057: an old traceback at the end of the log was read twice as the new failure."""
+    monkeypatch.setattr(workspace, "SERVE_READY_S", 0.5)
+    assert "old" in workspace.serve("start", "job", "echo old; exit 1")["log"]
+    out = workspace.serve("start", "job", "echo new; exit 1")
+    assert "new" in out["log"] and "old" not in out["log"]
+    assert "old" in (workspace.workspace_dir() / ".services" / "job.log.1").read_text()
+    assert "old" not in workspace.serve_status("job")["log"]

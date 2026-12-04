@@ -702,3 +702,87 @@ async def test_default_run_offers_every_server_and_notes_persist(cfg, tmp_path):
     second = await _text(cfg, tmp_path, ["read my notes"])  # a new session
     assert [c["name"] for c in second.tool_calls] == ["list_notes"]
     assert "one note" in second.spoken_text
+
+
+# ADR-057, from the Dec 3 manual run (events-20261203-101618-012abe).
+
+
+async def test_a_yes_that_cuts_off_the_undo_line_still_runs(policy, monkeypatch):
+    """The yes interrupted "say cancel in 5 seconds", so it never played, and the open was dropped
+    30 s later as if the user had never heard the question. Now the window opens anyway."""
+    _replace_params(monkeypatch)
+    policy.plays_audio = True
+    policy._cfg["defaults"]["confirmed_window_s"] = 0.05
+    inner, params = Calls(), fake_params()
+    await policy.handle(ToolRule("t", "confirm", 0.01, 1.0), inner, params)
+    policy.reply_ended()
+    policy.bot_started()
+    policy.bot_stopped()
+    assert policy.on_transcript("yes").decision == "confirmed"
+    await asyncio.sleep(0.2)  # no bot_started: the line never played
+    assert inner.count == 1
+    assert "window_opened_unheard" in decisions(policy) and "dropped_unannounced" not in decisions(policy)
+
+
+def test_opening_and_serving_need_a_yes_but_no_undo_line():
+    rules = load_config("mac").tool_policy["tools"]
+    for name in ("open_in_browser", "open_served_page", "open_published_site", "serve"):
+        assert rules[name]["undo_s"] == 0 and rules[name]["readback"], name
+    assert "undo_s" not in rules["publish_site"] and "undo_s" not in rules["bash"]
+
+
+def serve_rule():
+    return ToolRule("serve", "confirm", 0.0, 1.0, readback="{action} the service {name}{command_clause}. Ok?",
+                    guard="service")
+
+
+async def serve_call(policy, **args):
+    inner = Calls()
+    params = fake_params("serve")
+    params.arguments = dict(args)
+    await policy.handle(serve_rule(), inner, params)
+    return params, inner
+
+
+async def test_a_restart_of_an_approved_service_runs_at_once(policy, monkeypatch):
+    _replace_params(monkeypatch)
+    said = speaker(policy)
+    _, inner = await serve_call(policy, action="start", name="ships", command="python3 server.py")
+    assert inner.count == 0 and len(said) == 1  # the first start asks
+    policy.on_transcript("yes")
+    await policy.settled()
+    assert inner.count == 1
+    for args in ({"action": "restart", "name": "ships"}, {"action": "start", "name": "ships", "command": "python3 server.py"}):
+        _, again = await serve_call(policy, **args)
+        assert again.count == 1, args  # same service, same command: no new question
+    assert len(said) == 1 and policy.decisions[-1]["by"] == "approved_service"
+    _, changed = await serve_call(policy, action="restart", name="ships", command="python3 other.py")
+    assert changed.count == 0 and len(said) == 2  # a changed command asks again
+    _, other = await serve_call(policy, action="restart", name="web")
+    assert other.count == 0 and len(said) == 3  # so does a service never approved here
+    await policy.close()
+
+
+async def test_a_service_whose_script_is_not_written_yet_is_refused_unasked(policy, monkeypatch, tmp_path):
+    _replace_params(monkeypatch)
+    said = speaker(policy)
+    policy.workspace = tmp_path
+    params, inner = await serve_call(policy, action="start", name="ships", command="python3 ships/server.py")
+    assert inner.count == 0 and said == []  # nobody is asked to start a file that is not there
+    assert policy.decisions[-1]["decision"] == "denied_missing_script"
+    assert "write_file" in params.sent[-1]["note"]
+    (tmp_path / "ships").mkdir()
+    (tmp_path / "ships" / "server.py").write_text("print(1)")
+    _, inner = await serve_call(policy, action="start", name="ships", command="cd ships && python3 server.py")
+    assert inner.count == 0 and len(said) == 1  # written now, so it asks as usual
+    await policy.close()
+
+
+def test_missing_script_reads_only_simple_script_paths(tmp_path):
+    from harness.tool_policy import missing_script
+    (tmp_path / "app.py").write_text("")
+    assert missing_script("python3 app.py", tmp_path) is None
+    assert missing_script("python3 -m http.server \"$PORT\" --bind 127.0.0.1", tmp_path) is None
+    assert missing_script("node site/server.js", tmp_path) == "site/server.js"
+    assert missing_script("python3 \"$DOCUMENTS/x.py\"", tmp_path) is None  # left to the sandbox
+    assert missing_script("python3 'unclosed", tmp_path) is None

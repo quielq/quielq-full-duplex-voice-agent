@@ -65,6 +65,8 @@ The steps follow NIST AI 800-2's three stages. In practice the loop goes round m
     - **answer:** a number in the reply within the question's tolerance (counts must match exactly), or the gold's key words, or a plain "not in the documents" for unanswerable questions;
     - **cited:** the gold file named by its title words, plus its page or slide;
     - **retrieved:** the gold file reached any tool call, which separates a search miss from a reading miss.
+    - **web_ok** (Dec 3, ADR-056): the agent picked the right source. A `web` question must call `search` or `fetch_content`; an `unanswerable` or `org_not_web` question must call neither. Other kinds are not counted.
+    - **build** (Dec 3, ADR-056): the one `build` question is scored on the page, not the reply: the newest `index.html` in the workspace must hold all 120 truck ids, sorting and filtering script, and no outside script or style.
   - **Changing a grader after seeing results is a known way to fool yourself.** The rule here: change only how a right answer may be written (never what counts as right), apply the change to every run, and read every verdict it flips. On Dec 2 the Sonnet run showed three such format gaps; the fix flipped six Sonnet verdicts to right and none of Haiku's, and all six were read and are right.
   - The rules read numbers and page numbers written as words, since the agent is told to speak them ("page seven", "fourteen million"). Before that fix, 23 correct citations were scored as misses (Dec 2). A grader bug like this is the most common way an eval lies, so each rule has unit tests in `tests/test_me4_eval.py`.
   - The class benchmark uses the papers' own judge (GPT-4o) for the interruption relevance score, inside our cost ledger (`bench/fdb_judge.py`).
@@ -107,6 +109,8 @@ The steps follow NIST AI 800-2's three stages. In practice the loop goes round m
 | Dec 2 | me4 agent (ADR-053, 055) | 69 / 73 (SE 2.7) | 61 / 73 (clustered SE 8.3) | web questions on a fake search; narration between tool calls; a page not read: prompt r2, the narration filter, Tavily |
 | Dec 2 | me4 agent, r2, Tavily | 72 / 73 | 54 / 73 | paired against the row above: answers +4.1 points (not significant), citations -9.6 points (significant), first audio +459 ms from the narration filter, which was then turned off |
 | Dec 2 | Sonnet 5.5, same setup | 73 / 73 | 58 / 73 | paired against Haiku r2: no significant difference, 1.1 s slower, 52 times the cost; Haiku stays |
+| Dec 3 | me4 agent, r3 (ADR-056), Tavily | 75 / 77 | 61 / 77 | paired against r2 with Tavily on the same 73: answers -1.4 points, citations +5.5 points, neither significant. The built page has all 120 trucks; the grader first missed it because it read only index.html. One search with the agent's own words filled every slot with one 1905 report: one hit per page in local_search (ADR-054) |
+| Dec 3 | me4 agent, r4 (ADR-057), Tavily | 76 / 78 | 63 / 78 | paired against r3 on the same 77: answers the same, citations +1.3 points (not significant). The new server page question was built as asked; the grader first wanted $PORT in the command, and the server guessed the documents' path: $DOCUMENTS for commands, and cd as a read |
 
   - The `retrieved` score splits each miss into "never found the file" and "found it but answered wrong". On Dec 2, 72 of 73 runs reached the right file, so the remaining work is reading and answering, not search.
   - `bench/retrieval_bench.py` checks retrieval alone, at no cost, so a change to ingest or search can be checked without a paid run (ADR-054).
@@ -137,7 +141,7 @@ Each card uses the sections the eval card proposals share.
 
 - **Purpose:** whether the ME4 agent answers questions about a document zip correctly, cites the file and page, and how fast, before the checking day.
 - **Data:**
-  - 51 generated questions over a fictional corpus (seeded, contamination-free), 17 kinds, including unanswerable and web questions;
+  - 56 generated questions over a fictional corpus (seeded, contamination-free), 21 kinds, including unanswerable and web questions, and since Dec 3 two that ask for the web when the documents hold the answer (`org_not_web`), one public fact about a truck model the documents name (`named_public`), one page to build (`build`), and one page that needs a server (`serve_build`, ADR-057);
   - 22 hand-checked questions over four public reports.
   - Gold: answer, tolerance, file, and page, slide, or sheet.
 - **Method:** each question in its own scripted text session through the real pipeline (tool policy, ledger, filters), with the `me4` agent by default. Live runs need `ME3_LIVE=1`.

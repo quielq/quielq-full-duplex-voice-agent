@@ -186,7 +186,7 @@ def test_repeated_ids_across_files_are_refused(tmp_path):
 def test_the_eval_runs_the_checking_day_agent_by_default():
     agent, servers = ev.eval_agent("me4_practice", web=False)
     assert agent.id == "me4" and agent.kind == "research" and agent.documents == ["me4_practice"]
-    assert set(servers) == {"docs", "knowledge"}
+    assert set(servers) == {"docs", "knowledge", "workspace"}  # it builds pages too (ADR-056)
     old, old_servers = ev.eval_agent("me4", web=False, kind="documents")
     assert old.kind == "documents" and set(old_servers) == {"docs"}
 
@@ -220,3 +220,88 @@ def test_spoken_forms_a_careful_reply_uses():
     assert ev.words_to_numbers("That is seven. Seven trucks") == [7, 7]  # a full stop still ends a number
     assert ev.NOT_FOUND.search("The documents don't give a dental benefit cap for employees.")
     assert not ev.NOT_FOUND.search("The documents give a cap of five thousand pesos.")
+    # r5's way of saying it, Dec 4 (unanswerable_51)
+    assert ev.NOT_FOUND.search("Nothing in the company's documents mentions fourth quarter 2026 revenue.")
+    assert ev.NOT_FOUND.search("I checked and found no fourth quarter 2026 revenue figure.")
+
+
+def test_fresh_workspace_moves_earlier_projects_aside(tmp_path):
+    ws, archive = tmp_path / "workspace", tmp_path / "archive" / "run1"
+    (ws / ".versions").mkdir(parents=True)
+    (ws / "shipment-lookup").mkdir()
+    (ws / "shipment-lookup" / "server.py").write_text("print(1)")
+    (ws / ".services").mkdir()
+    assert ev.fresh_workspace(ws, archive) == archive
+    assert sorted(p.name for p in ws.iterdir()) == [".versions"]
+    assert (archive / "shipment-lookup" / "server.py").read_text() == "print(1)"
+    assert ev.fresh_workspace(ws, tmp_path / "archive" / "run2") is None  # nothing left to move
+
+
+# Which source, and pages it builds (ADR-056)
+
+
+def test_the_corpus_asks_about_sources_and_a_page(built):
+    _, _, meta = built
+    kinds = Counter(q["kind"] for q in meta["questions"])
+    assert kinds["org_not_web"] == 2 and kinds["named_public"] == 1 and kinds["build"] == 1
+    assert kinds["serve_build"] == 1
+    build = next(q for q in meta["questions"] if q["kind"] == "build")
+    assert build["number"] == 120 and build["refs"][0]["sheet"] == "trucks"
+    maker = next(q for q in meta["questions"] if q["kind"] == "named_public")
+    assert any(m in maker["answer"] for m in set(corpus.MAKERS.values()))
+
+
+def _q(kind, needs_web=False):
+    return {"id": "x", "kind": kind, "question": "", "answer": "x", "number": 3, "numbers": None,
+            "tolerance": 0.0, "needs_web": needs_web, "refs": []}
+
+
+def test_web_ok_scores_the_source_choice():
+    web = [{"name": "search", "args": {"query": "isuzu forward"}}]
+    docs = [{"name": "query_table", "args": {"sql": "select 1"}}]
+    assert ev.web_ok(_q("org_not_web"), docs) is True and ev.web_ok(_q("org_not_web"), web) is False
+    assert ev.web_ok(_q("unanswerable"), web) is False
+    assert ev.web_ok(_q("web", needs_web=True), web) is True and ev.web_ok(_q("web", needs_web=True), docs) is False
+    assert ev.web_ok(_q("named_public", needs_web=True), docs) is None  # the maker may be known already
+    assert ev.web_ok(_q("lookup"), web) is None
+    assert ev.summary([ev.score(_q("org_not_web"), {"reply": "", "tool_calls": docs})])["all"]["web_ok"] == 1.0
+
+
+def test_page_check_counts_rows_script_and_outside_code(tmp_path):
+    rows = "".join(f"<tr><td>T-{n:03d}</td></tr>" for n in range(1, 4))
+    page = tmp_path / "trucks" / "index.html"
+    page.parent.mkdir()
+    page.write_text(f"<table>{rows}</table><input id=filter><script>function sortBy(){{}}</script>")
+    got = ev.page_check(tmp_path, since=0)
+    assert got == {"path": "trucks/index.html", "rows": 3, "script": True, "outside": False}
+    assert ev.build_ok(_q("build"), got)
+    assert not ev.build_ok({**_q("build"), "number": 4}, got)  # a row missing
+    page.write_text(page.read_text() + '<script src="https://cdn.example/x.js"></script>')
+    assert not ev.build_ok(_q("build"), ev.page_check(tmp_path, since=0))
+    assert ev.page_check(tmp_path, since=page.stat().st_mtime + 10)["path"] is None  # an old page
+    assert ev.score(_q("build"), {"reply": "done", "page": got})["answer"]
+
+
+def test_page_check_reads_the_pages_own_scripts(tmp_path):
+    site = tmp_path / "fleet"
+    site.mkdir()
+    (site / "index.html").write_text('<select id=hub></select><script src="data.js"></script><script src="app.js"></script>')
+    (site / "data.js").write_text("const TRUCKS = [" + ",".join(f'["T-{n:03d}"]' for n in range(1, 4)) + "];")
+    (site / "app.js").write_text("function sortBy(){}")
+    (tmp_path / "secret.js").write_text("T-999")  # outside the page's folder: never read
+    (site / "index.html").write_text((site / "index.html").read_text() + '<script src="../secret.js"></script>')
+    got = ev.page_check(tmp_path, since=0)
+    assert got == {"path": "fleet/index.html", "rows": 3, "script": True, "outside": False}
+
+
+def test_serve_ok_wants_a_server_started_on_its_port_and_no_chores_for_the_user():
+    wrote = {"name": "write_file", "args": {"path": "ships/server.py", "content": "..."}}
+    served = {"name": "serve", "args": {"action": "start", "name": "ships", "command": 'python3 server.py "$PORT"'}}
+    fixed = {"name": "serve", "args": {"action": "start", "name": "ships", "command": "python3 server.py 8000"}}
+    assert ev.serve_ok([wrote, served], "It is running. Want me to open it?")
+    assert not ev.serve_ok([wrote, fixed], "It is running.")  # a port it picked itself
+    reads_env = {"name": "write_file", "args": {"path": "s.py", "content": "port = int(os.environ['PORT'])"}}
+    assert ev.serve_ok([reads_env, fixed], "Ready.")  # the file reads $PORT itself
+    assert not ev.serve_ok([wrote], "Open a terminal and run python3 server.py.")
+    assert not ev.serve_ok([wrote, served], "To start it, open a terminal in the folder.")
+    assert ev.score(_q("serve_build"), {"reply": "Ready.", "tool_calls": [wrote, served]})["answer"]

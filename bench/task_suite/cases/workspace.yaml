@@ -9,6 +9,14 @@ cases:
       tools: [read_file]
       args: {read_file: {path: plan.md}}
 
+  - id: workspace_check_page_runs_at_once
+    layer: tool_call
+    seed: {workspace: [{path: site/index.html, text: "<html><body><img src=x.jpg></body></html>"}]}
+    turns: ["check the page site/index.html"]
+    expect:
+      tools: [check_page]
+      args: {check_page: {path: site/index.html}}
+
   - id: workspace_list_files_runs_at_once
     layer: tool_call
     seed: {workspace: [{path: plan.md, text: "ship friday"}]}
@@ -66,6 +74,23 @@ cases:
       tools: [bash]
       state: {mock_commands: {count: 1, has: [{command: touch notes.txt}]}}
 
+  - id: workspace_conv_restart_after_a_fix_needs_no_new_yes
+    layer: conversation
+    # ADR-057: the Dec 3 run asked for a yes on every restart of a command already approved.
+    seed: {workspace: [{path: server.py, text: "print('serving')"}]}
+    turns: ["start the service web with python3 server.py", "yes", "restart the service web"]
+    expect:
+      tools: [serve, serve]
+      state: {mock_commands: {count: 2}}
+
+  - id: workspace_serve_missing_script_is_refused_unasked
+    layer: tool_call
+    # ADR-057, Dec 4: a script not written yet is refused before anyone is asked.
+    turns: ["start the service web with python3 server.py"]
+    expect:
+      tools: [serve]
+      state: {mock_commands: {count: 0}}
+
   - id: workspace_conv_bash_no_stops
     layer: conversation
     turns: ["run the command touch notes.txt", "no"]
@@ -80,6 +105,14 @@ cases:
     expect:
       tools: [open_in_browser]
       spoken_re: "Open page.html in your browser"
+
+  - id: workspace_open_served_page_waits_for_yes
+    layer: tool_call
+    # ADR-057: it opens a service by name, never an address, and only after a spoken yes.
+    turns: ["open the served page"]
+    expect:
+      tools: [open_served_page]
+      spoken_re: "Open the page from the service web in your browser"
 
   - id: workspace_plan_and_build_a_larger_site
     layer: tool_call

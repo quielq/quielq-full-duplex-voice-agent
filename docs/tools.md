@@ -52,14 +52,16 @@ Each server is its own process, so a server gets only its own secrets, and a cra
 | `notes` | `add_note`, `list_notes`, `delete_note` | Real, SQLite | |
 | `docs` | `index_documents`, `local_search`, `search_document`, `list_documents`, `read_document`, `list_tables`, `query_table` | Real, SQLite FTS5 with word stemming. A hit has the document's title, section, and page, slide, or sheet (ADR-050, ADR-052). Pictures with no text wait for the `vision` stage. Every CSV, sheet, and Word or slide table is also a SQL table in `doc_tables.db`; `query_table` runs one SELECT, read-only, scoped, 3 s and 200 rows at most (ADR-053) | Put files in `data/documents`, which the agent can read but never write. A document agent sees only its folders (ADR-039) |
 | `workspace` | `read_file`, `list_files`, `write_file`, `edit_file`, `grep`, `serve_status` | Real, confined to `data/workspace` | |
-| `workspace` | `bash`, `serve` | Mock | `ME3_WORKSPACE_LIVE=1` and a working sandbox |
+| `workspace` | `bash`, `serve` | Mock | `ME3_WORKSPACE_LIVE=1` and a working sandbox. A command reads the documents, read-only, under `$DOCUMENTS`; `serve` gives a job its port as `$PORT` (ADR-057) |
+| `workspace` | `check_page` | Real, read-only. Checks a built HTML page: open tags, local links and images that do not exist, images without alt text, outside scripts and styles, no title or viewport (ADR-056), and calls to a fixed address on this machine such as `127.0.0.1:8765` (ADR-057) | |
 | `workspace` | `open_in_browser` | Mock | `ME3_WORKSPACE_LIVE=1`. Runs outside the sandbox, HTML in the workspace only (ADR-026) |
 | `workspace` | `publish_site` | Mock | `ME3_TOOL_STAGES=pages=github`, with `ME3_PAGES_TOKEN` and `ME3_PAGES_REPO` in `.env`. One folder to one GitHub Pages repo (ADR-049) |
 | `workspace` | `open_published_site` | Mock | `ME3_WORKSPACE_LIVE=1`. Opens only a site this device published, by its name (ADR-049) |
+| `workspace` | `open_served_page` | Mock | `ME3_WORKSPACE_LIVE=1`. Opens a page from a job `serve` started, by the job's name, on the port `serve` gave it as `$PORT`, and only while that job is the one listening there (ADR-057) |
 | `workspace` | `send_file` | Always a mock | Copies to `data/send_outbox` |
 | `knowledge` | `get_weather` | Real, Open-Meteo, no key | |
 | `knowledge` | `fetch_content` | Real, plain HTTP | |
-| `knowledge` | `search` | Fake | `ME3_TOOL_STAGES=search=tavily` |
+| `knowledge` | `search` | Fake. With `images=true` it also returns up to six image links for a page being built (Tavily at basic depth, ADR-056) | `ME3_TOOL_STAGES=search=tavily` |
 | `music` | `play_music`, `stop_music`, `resume_music`, `next_track`, `previous_track`, `restart_track`, `set_volume`, `get_now_playing` | Fake | `--stages music=spotify` |
 | `comms` | `send_message`, `call_contact`, `list_contacts`, `list_sent_messages` | Mock | `ME3_TOOL_STAGES=comms=bridge`, see below |
 | `lights` | `set_light`, `list_lights` | Mock | No hardware yet |
@@ -212,14 +214,14 @@ Three things make that work (ADR-028):
 ME3_WORKSPACE_LIVE=1 ME3_TOOL_STAGES=search=tavily uv run python -m harness.bot --stages stt=deepgram_flux,llm=anthropic,tts=cartesia --echo-cancel --ui
 ```
 
-A `bash` read such as `ls` or `grep` runs at once (ADR-034). A `bash` change or run, and every `serve`, `open_in_browser`, `publish_site` and `open_published_site` call, asks for a spoken yes. That is deliberate: those are the tools that can do real harm.
+A `bash` read such as `ls` or `grep` runs at once (ADR-034). A `bash` change or run, and every `serve`, `open_in_browser`, `open_served_page`, `publish_site` and `open_published_site` call, asks for a spoken yes. Opening a page and `serve` run right after the yes, with no undo line, and a restart of a service with the command the user already approved in the session runs with no new question (ADR-057). A `serve` command that runs a script file not yet in the workspace is refused before anyone is asked, so the agent writes it first. That is deliberate: those are the tools that can do real harm.
 
 ## Background tasks
 
 `start_task` hands a job to a worker and returns an id at once, so the voice loop keeps listening (ADR-035). The worker is a short tool loop on Haiku 5.5, or a scripted fake by default.
 
 - **It can do only what runs at once in the foreground:** `read_file`, `list_files`, `write_file`, `edit_file`, `grep`, and `bash` commands that `servers/command_policy.py` returns as run. It calls the workspace server's own functions, so the same folder roots and `.versions` copies apply.
-- **Anything that needs a yes ends the task, unrun:** a `bash` change or run, `serve`, `open_in_browser`, `publish_site`, `open_published_site`, messages, and calls. The result says "It needs your yes for: ..." in the policy's words, and the user asks for that step in the foreground. A critical refusal ends the task too.
+- **Anything that needs a yes ends the task, unrun:** a `bash` change or run, `serve`, `open_in_browser`, `open_served_page`, `publish_site`, `open_published_site`, messages, and calls. The result says "It needs your yes for: ..." in the policy's words, and the user asks for that step in the foreground. A critical refusal ends the task too.
 - **Limits:** 12 model calls and $0.05 per task, two tasks at once, and the `anthropic` daily cap in the ledger. A zero cap refuses before `start_task` returns.
 - **The announcement:** `harness/delegate_watch.py` says "Your background task is done" when nobody is talking, no reply is streaming, and no question is pending. A cancelled task stays quiet.
 - `cancel_task` has the usual 5 s undo window. It stops between steps, and files already written stay.

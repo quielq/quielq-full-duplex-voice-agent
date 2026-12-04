@@ -92,6 +92,26 @@ def documents_dir() -> Path:
     return d
 
 
+class ScopeError(ValueError):
+    """ME3_DOC_SCOPE names a path outside the documents folder."""
+
+
+def doc_scope() -> list[Path] | None:
+    """The document folders and files a scoped agent may see (ADR-039), or None for the generalist.
+    The docs server and the workspace server both enforce it (ADR-056)."""
+    raw = os.environ.get("ME3_DOC_SCOPE", "").strip()
+    if not raw:
+        return None
+    base = documents_dir().resolve()
+    paths = []
+    for item in filter(None, (i.strip() for i in raw.split(","))):
+        target = (base / item).resolve()
+        if not target.is_relative_to(base):
+            raise ScopeError(f"{item} is outside the documents folder")
+        paths.append(target)
+    return paths
+
+
 class OutsideRoots(ValueError):
     """A path resolves outside the roots a tool may use."""
 

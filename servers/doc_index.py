@@ -48,6 +48,41 @@ PROGRESS_EVERY_S = 0.5
 ORDER = {".md": 0, ".txt": 0, ".docx": 1, ".pptx": 1, ".pdf": 2, ".csv": 3, ".xlsx": 3}
 
 
+# Question words that carry no topic. Dropping them put the right place first for 45 of 70
+# gold questions instead of 42 (bench.retrieval_bench, Dec 3, 2026).
+QUERY_STOP = frozenset(
+    "a an the of in on at to for by with from and or is are was were be been what which who whom whose how "
+    "many much does do did according per its it this that these those as into than then there their s".split()
+)
+
+
+def match_query(query: str) -> str | None:
+    """The FTS5 MATCH text for a search: the topic words, each quoted so words like NOT are not
+    operators, joined by OR. Stop words are dropped unless nothing else is left."""
+    words = re.findall(r"\w+", query)
+    topic = [w for w in words if w.lower() not in QUERY_STOP] or words
+    return " OR ".join(f'"{w}"' for w in topic) or None
+
+
+SEARCH_POOL = 4  # local_search reads this many times top_k candidates before keeping one per place
+
+
+def one_per_place(rows, path_loc, k: int | None = None) -> list:
+    """Rows in order, keeping the first for each page, slide, or sheet of a file, so one page
+    split into several chunks does not fill every slot. Rows with no place are all kept."""
+    seen, out = set(), []
+    for row in rows:
+        path, loc = path_loc(row)
+        if loc:
+            if (path, loc) in seen:
+                continue
+            seen.add((path, loc))
+        out.append(row)
+        if k is not None and len(out) == k:
+            break
+    return out
+
+
 def index_path() -> Path:
     return data_dir() / "docs_index.db"
 

@@ -155,12 +155,14 @@ async def task_clients(
     doc_scope: list[str] | None = None,
 ) -> AsyncIterator[dict[str, MCPClient]]:
     """One client per task server, keyed by server name. ``doc_scope`` limits the docs server
-    to those folders under data/documents (ADR-039)."""
+    and the workspace server to those folders under data/documents (ADR-039, ADR-056)."""
     clients: dict[str, MCPClient] = {}
     entered = []
     try:
         for name, module in (servers or TASK_SERVERS).items():
-            extra = {"ME3_DOC_SCOPE": ",".join(doc_scope)} if doc_scope and module == TASK_SERVERS["docs"] else None
+            # The docs and workspace servers both read documents, so both enforce the scope (ADR-056).
+            scoped = module in (TASK_SERVERS["docs"], TASK_SERVERS["workspace"])
+            extra = {"ME3_DOC_SCOPE": ",".join(doc_scope)} if doc_scope and scoped else None
             cm = server_client(module, transport, data_dir, extra)
             clients[name] = await cm.__aenter__()
             entered.append(cm)

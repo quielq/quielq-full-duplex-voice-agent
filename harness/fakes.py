@@ -272,9 +272,13 @@ class RuleBasedLLMService(LLMService):
             ("index_documents", r"\bindex my documents\b", lambda m: {}),
             ("write_file", r"\bwrite (\w+) to (\S+)", lambda m: {"path": m.group(2), "content": m.group(1)}),
             ("read_file", r"\bread the file (\S+)", lambda m: {"path": m.group(1)}),
+            ("check_page", r"\bcheck the page (\S+)", lambda m: {"path": m.group(1)}),
             ("grep", r"\bgrep for (\w+)", lambda m: {"pattern": m.group(1)}),
             ("list_files", r"\bwhat files\b", lambda m: {}),
             ("bash", r"\brun the command (.+)", lambda m: {"command": m.group(1)}),
+            ("serve", r"\brestart the service ([\w-]+)", lambda m: {"action": "restart", "name": m.group(1)}),
+            ("serve", r"\bstart the service ([\w-]+) with (.+)",
+             lambda m: {"action": "start", "name": m.group(1), "command": m.group(2)}),
         ]
         for tool, pattern, args in rules:
             m = re.search(pattern, low)
@@ -310,6 +314,9 @@ class RuleBasedLLMService(LLMService):
             return True
         if "open_in_browser" in tools and "in the browser" in low:
             await self._call(context, "open_in_browser", {"path": "page.html"})
+            return True
+        if "open_served_page" in tools and "open the served page" in low:
+            await self._call(context, "open_served_page", {"name": "web", "path": "index.html"})
             return True
         if "open_published_site" in tools and "open the published site" in low:
             await self._call(context, "open_published_site", {"site": "demo"})

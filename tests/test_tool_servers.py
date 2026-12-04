@@ -105,6 +105,43 @@ def test_a_long_pdf_stops_reading_once_it_has_enough(monkeypatch):
     assert pages == 100 and read == [10, 11] and len(text) > knowledge.MAX_CHARS
 
 
+def test_search_images_ask_tavily_at_basic_depth_and_keep_web_links(monkeypatch):
+    """Images for a page (ADR-056): one basic search, a few http(s) links, no other schemes."""
+    sent = {}
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"results": [{"title": "Isuzu Forward", "url": "https://isuzu.example/f", "content": "A truck."}],
+                    "images": [{"url": "https://img.example/f.jpg", "description": "A white truck"},
+                               "https://img.example/g.jpg", {"url": "javascript:alert(1)"}]
+                    + [f"https://img.example/{n}.jpg" for n in range(9)]}  # fmt: skip
+
+    def post(url, headers, json, timeout):
+        sent.clear()
+        sent.update(json)
+        return Reply()
+
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    monkeypatch.setattr(knowledge.httpx, "post", post)
+    out = knowledge._search_tavily("isuzu forward truck", "web", 3, images=True)
+    assert sent["search_depth"] == "basic" and sent["include_images"] and sent["include_image_descriptions"]
+    assert out["results"][0]["url"] == "https://isuzu.example/f"
+    assert out["images"][0] == {"url": "https://img.example/f.jpg", "description": "A white truck", "source": ""}
+    assert out["images"][1]["url"] == "https://img.example/g.jpg"
+    assert len(out["images"]) == knowledge.MAX_IMAGES and all(i["url"].startswith("https") for i in out["images"])
+    plain = knowledge._search_tavily("pi", "web", 3)
+    assert "include_images" not in sent and "images" not in plain  # a plain search asks for none
+
+
+def test_fake_search_images(monkeypatch):
+    monkeypatch.delenv("ME3_TOOL_STAGES", raising=False)
+    assert knowledge.search("truck", images=True)["images"][0]["url"].startswith("https://example.com")
+    assert "images" not in knowledge.search("truck")
+
+
 def test_every_weather_code_has_words():
     documented = [0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]
     assert set(documented) <= set(knowledge.WEATHER_CODES)
@@ -293,6 +330,7 @@ def test_bash_and_serve_are_mocks_unless_switched_on(data):
     assert workspace.serve("start", "web", "sleep 60")["ran"] is False
     assert not marker.exists()
     assert workspace.serve_status()["services"] == []
+    assert workspace.open_served_page("web", "index.html")["ran"] is False
 
 
 def test_send_file_goes_only_to_the_outbox(data):
@@ -375,6 +413,7 @@ def test_live_bash_timeout_kills_the_command(monkeypatch, data):
 
 def test_live_serve_starts_logs_and_stops(monkeypatch):
     monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    monkeypatch.setattr(workspace, "SERVE_READY_S", 0.3)
     pid = workspace.serve("start", "job", "echo up; sleep 30")["pid"]
     deadline = time.monotonic() + 5
     while "up" not in workspace.serve_status("job")["log"] and time.monotonic() < deadline:
@@ -522,6 +561,49 @@ def test_scoped_read_finds_a_bare_file_name(scoped):
     assert "14 characters" in docs.read_document("security.md")["text"]
 
 
+def test_scoped_workspace_reads_only_the_agents_documents(scoped):
+    """The research agent builds pages, so the workspace server enforces the scope too (ADR-056)."""
+    assert "14 characters" in workspace.read_file(str(scoped / "it_policy" / "security.md"))["text"]
+    assert "outside" in workspace.read_file(str(scoped / "workouts" / "plan.md"))["error"]
+    assert "outside" in workspace.read_file(str(scoped / "it_policy_old.md"))["error"]
+    assert "outside" in workspace.grep("Squat", path=str(scoped / "workouts"))["error"]
+    listed = workspace.list_files()
+    assert [f["path"] for f in listed["files"]] == [str((scoped / "it_policy" / "security.md").resolve())]
+    assert listed["documents_summary"]["folders"] == {"it_policy": 1}
+    assert workspace.write_file("site/index.html", "<p>ok</p>").get("error") is None  # writing still works
+
+
+def test_scoped_task_clients_pass_the_scope_to_docs_and_workspace_only(monkeypatch):
+    import asyncio
+    import contextlib
+
+    from harness import mcp_tools
+
+    seen = {}
+
+    @contextlib.asynccontextmanager
+    async def fake(module, transport, data_dir, extra):
+        seen[module] = extra
+
+        class Client:
+            async def close(self):
+                pass
+
+        yield Client()
+
+    monkeypatch.setattr(mcp_tools, "server_client", fake)
+    servers = {k: mcp_tools.TASK_SERVERS[k] for k in ("docs", "knowledge", "workspace")}
+
+    async def go():
+        async with mcp_tools.task_clients("stdio", None, servers, ["me4"]):
+            pass
+
+    asyncio.run(go())
+    assert seen[mcp_tools.TASK_SERVERS["docs"]] == {"ME3_DOC_SCOPE": "me4"}
+    assert seen[mcp_tools.TASK_SERVERS["workspace"]] == {"ME3_DOC_SCOPE": "me4"}
+    assert seen[mcp_tools.TASK_SERVERS["knowledge"]] is None
+
+
 def test_scope_outside_documents_is_refused(data, monkeypatch):
     monkeypatch.setenv("ME3_DOC_SCOPE", "../workspace")
     with pytest.raises(docs.ScopeError):
@@ -595,3 +677,62 @@ def test_an_index_from_before_stemming_is_rebuilt(data):
     db.commit()
     db.close()
     assert docs.local_search("renewals")["results"][0]["title"] == "A"
+
+
+def test_search_drops_question_words_but_never_everything():
+    from servers import doc_index
+
+    assert doc_index.match_query("What is the fiscal deficit in 2025?") == '"fiscal" OR "deficit" OR "2025"'
+    assert doc_index.match_query("what is it") == '"what" OR "is" OR "it"'  # only stop words: keep them
+    assert doc_index.match_query('NOT "a" OR (problem') == '"NOT" OR "problem"'  # operators stay quoted words
+    assert doc_index.match_query("?!") is None
+
+
+def test_one_per_place_keeps_the_first_hit_on_each_page():
+    from servers import doc_index
+
+    rows = [("a.pdf", "page 2"), ("a.pdf", "page 2"), ("a.pdf", "page 3"), ("b.md", ""), ("b.md", ""), ("a.pdf", "page 2")]
+    assert doc_index.one_per_place(rows, lambda r: r) == [("a.pdf", "page 2"), ("a.pdf", "page 3"), ("b.md", ""), ("b.md", "")]
+    assert doc_index.one_per_place(rows, lambda r: r, 2) == [("a.pdf", "page 2"), ("a.pdf", "page 3")]
+
+
+def test_check_page_finds_what_a_reader_would_hit(data):
+    """check_page (ADR-056): a built page is checked before it is called done."""
+    site = data / "workspace" / "trucks"
+    site.mkdir(parents=True)
+    (site / "style.css").write_text("body{}")
+    good = ('<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Trucks</title>'
+            '<link rel="stylesheet" href="style.css"></head><body><table><tr><td>T-001<td>Cebu</table>'
+            '<img src="https://img.example/f.jpg" alt="Isuzu Forward"><a href="#top">top</a>'
+            '<script>function sortBy(){}</script></body></html>')  # fmt: skip
+    (site / "index.html").write_text(good)
+    got = workspace.check_page("trucks/index.html")
+    assert got["ok"] and got["problems"] == [] and got["image_sites"] == ["img.example"] and got["scripts"] == 1
+    bad = ('<html><head></head><body><div><section>\n<img src="truck.jpg">\n'
+           '<script src="https://cdn.example/lib.js"></script><a href="about.html">about</a>'
+           '<a href="../../secret.txt">x</a></span></body></html>')  # fmt: skip
+    (site / "index.html").write_text(bad)
+    problems = " | ".join(workspace.check_page("trucks/index.html")["problems"])
+    assert "truck.jpg, which does not exist" in problems and "about.html, which does not exist" in problems
+    assert "loads from cdn.example" in problems and "outside the workspace" in problems
+    assert "</span>" in problems and "<div> on line 1 is never closed" in problems
+    assert "no alt text" in problems and "no <title>" in problems and "viewport" in problems
+    assert "outside" in workspace.check_page("../documents/x.html")["error"]
+    assert "HTML files only" in workspace.check_page("trucks/style.css")["error"]
+
+
+def test_check_page_flags_a_fixed_address_on_this_machine(data):
+    """ADR-057: the Dec 3 shipments page called http://127.0.0.1:8765/api from shipments.js, so it
+    broke when its server got another port."""
+    site = data / "workspace" / "ships"
+    site.mkdir(parents=True)
+    head = '<!doctype html><html><head><meta name="viewport" content="x"><title>S</title></head><body>'
+    (site / "app.js").write_text('const API = "http://127.0.0.1:8765/api";\nfetch(API + "/summary");')
+    (site / "index.html").write_text(head + '<script src="app.js"></script></body></html>')
+    problems = workspace.check_page("ships/index.html")["problems"]
+    assert len(problems) == 1 and "app.js calls http://127.0.0.1:8765/api" in problems[0]
+    assert "relative path" in problems[0] and "open_served_page" in problems[0]
+    (site / "app.js").write_text('fetch("api/summary");')
+    assert workspace.check_page("ships/index.html")["ok"]
+    (site / "index.html").write_text(head + '<script>fetch("http://localhost/api")</script></body></html>')
+    assert "index.html calls http://localhost/api" in workspace.check_page("ships/index.html")["problems"][0]

@@ -342,10 +342,22 @@ def test_the_research_agent_is_built_in_with_its_own_tools_and_prompt(store):
     me4 = store.get("me4")
     assert me4.kind == "research" and me4.documents == ["me4"] and me4.builtin
     assert tools_for(me4) == RESEARCH_TOOLS and set(DOCUMENT_TOOLS) < set(RESEARCH_TOOLS)
-    assert {"search", "fetch_content"} <= set(RESEARCH_TOOLS) and "write_file" not in RESEARCH_TOOLS
+    assert {"search", "fetch_content"} <= set(RESEARCH_TOOLS)
+    # It builds pages (ADR-056) and runs commands and services in the sandbox (ADR-057), but
+    # never sends files.
+    assert {"write_file", "edit_file", "open_in_browser", "publish_site"} <= set(RESEARCH_TOOLS)
+    assert {"bash", "serve", "serve_status", "open_served_page"} <= set(RESEARCH_TOOLS)
+    assert "send_file" not in RESEARCH_TOOLS
     assert tools_for(store.get("coach")) == DOCUMENT_TOOLS and tools_for(store.get("generalist")) is None
     prompt = prompt_for(me4, "generalist prompt")
-    assert "query_table" in prompt and "page seven" in prompt and "Never use the web for facts" in prompt
+    assert "query_table" in prompt and "page seven" in prompt
+    assert "never search the web for it" in prompt and "public facts about things the documents name" in prompt
+    assert "notes.md" in prompt and "open_in_browser" in prompt and "images set to true" in prompt
+    assert "check_page" in prompt and "check_page" in RESEARCH_TOOLS
+    assert "PORT environment variable" in prompt and "open_served_page" in prompt and "Never ask the user to run a command" in prompt
+    assert "serve_status to see whether the project" in prompt and "relative path such as api/items" in prompt
+    assert "DOCUMENTS environment variable" in prompt and "never ask in words first" in prompt
+    assert "with write_file" in prompt and "never to build data with inline code" in prompt  # r6
 
 
 def test_the_builder_cannot_make_a_research_agent(store, tmp_path):
@@ -356,7 +368,7 @@ def test_the_builder_cannot_make_a_research_agent(store, tmp_path):
     assert "sneaky" not in store.custom()  # a hand-edited research agent is skipped
 
 
-def test_a_research_agent_starts_docs_scoped_and_knowledge_only(cfg, store, tmp_path, monkeypatch):
+def test_a_research_agent_starts_docs_knowledge_and_workspace_scoped(cfg, store, tmp_path, monkeypatch):
     import contextlib
 
     from harness import bot
@@ -380,9 +392,9 @@ def test_a_research_agent_starts_docs_scoped_and_knowledge_only(cfg, store, tmp_
     with pytest.raises(RuntimeError, match="stop here"):
         asyncio.run(bot.run_bot(cfg, input_mode="text", turns=["hi"], data_dir=str(tmp_path),
                                 handle_sigint=False, agent=store.get("me4")))  # fmt: skip
-    assert set(seen["servers"]) == {"docs", "knowledge"} and seen["scope"] == ["me4"]
+    assert set(seen["servers"]) == {"docs", "knowledge", "workspace"} and seen["scope"] == ["me4"]
     agent_event = next(e for e in emitted if e["event"] == "agent")
-    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r2"
+    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r6"
 
 
 async def test_a_typed_line_needs_a_session_and_stays_short_and_same_site(tmp_path):

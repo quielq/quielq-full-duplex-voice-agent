@@ -29,7 +29,8 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from servers import doc_index, doc_tables, vision
-from servers.common import OutsideRoots, ToolCallLog, documents_dir, inside, serve, workspace_dir
+from servers.common import (OutsideRoots, ScopeError, ToolCallLog, doc_scope, documents_dir, inside, serve,  # noqa: F401
+                            workspace_dir)  # fmt: skip
 from servers.doc_index import CHUNK_CHARS, OVERLAP_CHARS, csv_rows, files_under
 from servers.documents import PAGED_TYPES, Unit, extract_unit, extract_units, page_count
 
@@ -49,23 +50,9 @@ _vision: vision.VisionPass | None = None
 _vision_checked = False
 
 
-class ScopeError(ValueError):
-    """ME3_DOC_SCOPE names a path outside the documents folder."""
-
-
 def scope() -> list[Path] | None:
     """The folders and files a document agent may see, or None for the generalist."""
-    raw = os.environ.get("ME3_DOC_SCOPE", "").strip()
-    if not raw:
-        return None
-    base = documents_dir().resolve()
-    paths = []
-    for item in filter(None, (i.strip() for i in raw.split(","))):
-        target = (base / item).resolve()
-        if not target.is_relative_to(base):
-            raise ScopeError(f"{item} is outside the documents folder")
-        paths.append(target)
-    return paths
+    return doc_scope()
 
 
 def _roots() -> list[Path]:
@@ -195,14 +182,15 @@ def local_search(
         return {"results": []}
     roots = _roots()
     _ensure_indexed(roots)
-    match = " OR ".join(f'"{w}"' for w in words)  # quoted, so words like NOT are not operators
+    match = doc_index.match_query(query)
     where, args = _in_scope_sql([r.resolve() for r in roots]) if scope() is not None else ("1", [])
     with doc_index.opened() as db:
         rows = db.execute(
             f"SELECT path, title, section, loc, source, text, bm25(chunks) FROM chunks "
             f"WHERE chunks MATCH ? AND ({where}) ORDER BY bm25(chunks) LIMIT ?",
-            (match, *args, top_k),
+            (match, *args, top_k * doc_index.SEARCH_POOL),
         ).fetchall()
+    rows = doc_index.one_per_place(rows, lambda r: (r[0], r[3]), top_k)
     lowered = {w.lower() for w in words}
     results = []
     for p, title, section, loc, source, t, s in rows:

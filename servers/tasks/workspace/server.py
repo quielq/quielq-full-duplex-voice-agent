@@ -6,7 +6,9 @@ Files are real and stay inside $ME3_DATA_DIR/workspace; reads may also use the d
 command text, only the system opener on one HTML file. ``publish_site`` is the other way out
 (ADR-049): the server itself, never a command, sends one folder's web files to one GitHub Pages
 repo, and it is a mock unless ME3_TOOL_STAGES=pages=github. ``open_published_site`` opens a site
-this server published, by its name: it never takes an address. Live commands pass servers/command_policy.py (ADR-034) and then run in servers/sandbox.py (ADR-024):
+this server published, by its name: it never takes an address. ``open_served_page`` opens a
+page from a service ``serve`` started, by the service's name, on the port the server gave it, and
+only while that service is the one listening there (ADR-057). Live commands pass servers/command_policy.py (ADR-034) and then run in servers/sandbox.py (ADR-024):
 with no sandbox on the machine, nothing runs.
 """
 
@@ -21,19 +23,22 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
 import uuid
+from html.parser import HTMLParser
 from pathlib import Path, PurePath
 from typing import Annotated, Literal
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from fastmcp import FastMCP
 from pydantic import Field
 
 from bench.cost_ledger import SpendRefused
-from servers.common import (OutsideRoots, ToolCallLog, data_dir, documents_dir, inside, ledger, price,
+from servers.common import (OutsideRoots, ToolCallLog, data_dir, doc_scope, documents_dir, inside, ledger, price,
                             serve as serve_mcp, tool_stage, workspace_dir)  # fmt: skip
 from servers.documents import extract_text
 from servers.sandbox import SAFE_PATH, NoSandbox, wrap
@@ -64,6 +69,10 @@ GITHUB_API = "https://api.github.com"
 GITHUB_API_VERSION = "2022-11-28"   # supported until March 10, 2028 (docs.github.com, API versions)
 # open_published_site (ADR-049): GitHub Pages builds for about a minute, so wait a little for the page.
 SITE_UP_TRIES = 6
+SERVED_PAGE = re.compile(r"^(?!/)(?!.*\.\.)[\w./-]{0,200}$")  # a path on the service, never an address
+SERVE_READY_S = 4.0   # how long serve waits for a new job to listen or fail, under the policy timeout
+SERVE_POLL_S = 0.1
+LOG_TAIL_LINES = 15
 SITE_UP_WAIT_S = 3.0
 SITE_UP_TIMEOUT_S = 3.0
 
@@ -72,8 +81,13 @@ def _live() -> bool:
     return os.environ.get("ME3_WORKSPACE_LIVE") == "1"
 
 
+def _documents() -> list[Path]:
+    """The documents this server may read: all of them, or a scoped agent's own (ADR-056)."""
+    return doc_scope() or [documents_dir()]
+
+
 def _readable() -> list[Path]:
-    return [workspace_dir(), documents_dir()]
+    return [workspace_dir(), *_documents()]
 
 
 def _command_env() -> dict[str, str]:
@@ -81,15 +95,18 @@ def _command_env() -> dict[str, str]:
     env = {k: os.environ[k] for k in ENV_ALLOWED if k in os.environ}
     tmp = workspace_dir() / ".tmp"
     tmp.mkdir(exist_ok=True)
-    return env | {"HOME": str(workspace_dir()), "PATH": SAFE_PATH, "TMPDIR": str(tmp)}
+    # $DOCUMENTS is the documents folder, read-only, so a script can open a document by the path
+    # the document tools give, such as $DOCUMENTS/me4/data/shipments.csv (ADR-057).
+    return env | {"HOME": str(workspace_dir()), "PATH": SAFE_PATH, "TMPDIR": str(tmp),
+                  "DOCUMENTS": str(documents_dir().resolve())}
 
 
-def _sandboxed(command: str, network: str, cwd: Path | None = None) -> list[str]:
+def _sandboxed(command: str, network: str, cwd: Path | None = None, env: dict[str, str] | None = None) -> list[str]:
     """The argv for a live command. Refuses by raising, so no path runs one unchecked."""
     decision = check(command)
     if decision.verdict == REFUSE:
         raise NoSandbox(decision.reason)
-    return wrap(["/bin/bash", "-c", command], workspace_dir(), [documents_dir()], _command_env(), network, cwd)
+    return wrap(["/bin/bash", "-c", command], workspace_dir(), _documents(), env or _command_env(), network, cwd)
 
 
 def _mock(tool: str, **fields) -> dict:
@@ -170,12 +187,12 @@ def list_files(
     for root in _readable():
         summary = summaries.setdefault("workspace" if root == workspace_dir() else "documents",
                                        {"folders": {}, "files": [], "total_files": 0})  # fmt: skip
-        for p in root.rglob("*"):
+        for p in ([root] if root.is_file() else root.rglob("*")):  # a scope may name one file
             hidden = any(s.startswith(".") for s in p.relative_to(root).parts)
             if hidden or p.is_symlink() or not p.is_file() or not fnmatch.fnmatch(p.name, file_pattern):
                 continue
             stat = p.stat()
-            top = p.relative_to(root).parts
+            top = p.relative_to(root if root == workspace_dir() else documents_dir().resolve()).parts
             summary["total_files"] += 1
             if len(top) > 1:
                 summary["folders"][top[0]] = summary["folders"].get(top[0], 0) + 1
@@ -340,14 +357,78 @@ def _stop(name: str, services: dict) -> None:
         os.killpg(pid, signal.SIGTERM)
 
 
-def _start(name: str, command: str) -> dict:
+def _free_port() -> int:
+    """A port no one is listening on now, on this device only. The service gets it as $PORT."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _start(name: str, command: str, port: int) -> dict:
     root = workspace_dir()
     log = root / ".services" / f"{name}.log"
     log.parent.mkdir(exist_ok=True)
-    with open(log, "ab") as f:
-        proc = subprocess.Popen(_sandboxed(command, "local"), cwd=root, env=_command_env(), stdout=f,
+    if log.exists():  # each start gets a fresh log, so an old error is never read as a new one
+        log.replace(log.with_suffix(".log.1"))
+    env = _command_env() | {"PORT": str(port)}
+    with open(log, "wb") as f:
+        proc = subprocess.Popen(_sandboxed(command, "local", env=env), cwd=root, env=env, stdout=f,
                                 stderr=subprocess.STDOUT, start_new_session=True)  # fmt: skip
-    return {"pid": proc.pid, "command": command, "log": str(log), "started_at": time.time()}
+    return {"pid": proc.pid, "command": command, "port": port, "log": str(log), "started_at": time.time()}
+
+
+def _children() -> dict[int, list[int]]:
+    """Each process's children, from the process table: ps on the Mac, /proc on the Pi."""
+    pairs: list[tuple[int, int]] = []
+    if sys.platform == "linux":
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            with contextlib.suppress(OSError, ValueError, IndexError):
+                fields = stat.read_text().rsplit(")", 1)[1].split()
+                pairs.append((int(stat.parent.name), int(fields[1])))
+    else:
+        ps = shutil.which("ps", path=SAFE_PATH)
+        out = subprocess.run([ps, "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=5).stdout if ps else ""
+        pairs = [(int(a), int(b)) for a, b in (line.split() for line in out.splitlines() if len(line.split()) == 2)]
+    kids: dict[int, list[int]] = {}
+    for pid, ppid in pairs:
+        kids.setdefault(ppid, []).append(pid)
+    return kids
+
+
+def _family(pid: int) -> set[int]:
+    """A service's process and everything it started."""
+    kids, seen, todo = _children(), set(), [pid]
+    while todo:
+        p = todo.pop()
+        if p not in seen:
+            seen.add(p)
+            todo += kids.get(p, [])
+    return seen
+
+
+def _listeners(port: int) -> set[int]:
+    """The processes listening on a TCP port: lsof on the Mac, /proc on the Pi. Empty when
+    it cannot be told, so an unknown owner is never trusted."""
+    if sys.platform == "linux":
+        inodes = set()
+        for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+            with contextlib.suppress(OSError):
+                for line in Path(table).read_text().splitlines()[1:]:
+                    f = line.split()
+                    if len(f) > 9 and f[3] == "0A" and int(f[1].rsplit(":", 1)[1], 16) == port:
+                        inodes.add(f"socket:[{f[9]}]")
+        pids = set()
+        for fd_dir in Path("/proc").glob("[0-9]*/fd"):
+            with contextlib.suppress(OSError):
+                if any(os.readlink(fd) in inodes for fd in fd_dir.iterdir()):
+                    pids.add(int(fd_dir.parent.name))
+        return pids
+    lsof = shutil.which("lsof", path=SAFE_PATH)
+    if not lsof:
+        return set()
+    out = subprocess.run([lsof, "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-t"], capture_output=True, text=True,
+                         timeout=5).stdout  # fmt: skip
+    return {int(x) for x in out.split() if x.isdigit()}
 
 
 def _stop_all() -> None:
@@ -367,7 +448,10 @@ def serve(
     name: Annotated[str, Field(pattern=r"^[\w-]{1,40}$", description="A short name for the service")],
     command: Annotated[str | None, Field(description="The command to run, for start")] = None,
 ) -> dict:
-    """Start, stop, or restart a background job or web server in the workspace."""
+    """Start, stop, or restart a background job or web server in the workspace. The command gets
+    a free port in $PORT and must listen on 127.0.0.1 at that port, for example
+    python3 -m http.server "$PORT" --bind 127.0.0.1. A restart keeps the port. The documents are
+    read-only under $DOCUMENTS, by the paths the document tools give."""
     if not _live():
         return _mock("serve", action=action, name=name, command=command)
     services = _services()
@@ -383,12 +467,38 @@ def serve(
             _sandboxed(command, "local")
         except NoSandbox as e:  # refused before the old one stops
             return {"error": str(e)}
+    port = services.get(name, {}).get("port") if action == "restart" else None
     if name in services:
         _stop(name, services)
-    if action != "stop":
-        services[name] = _start(name, command)
+    if action == "stop":
+        _save_services(services)
+        return {"name": name, "action": action, "pid": None}
+    services[name] = _start(name, command, port or _free_port())
     _save_services(services)
-    return {"name": name, "action": action, "pid": services.get(name, {}).get("pid")}
+    port = services[name]["port"]
+    return {"name": name, "action": action, **_ready(services[name])}
+
+
+def _log_tail(service: dict, lines: int = LOG_TAIL_LINES) -> str:
+    log = Path(service.get("log", ""))
+    return _clip("\n".join(log.read_text(errors="replace").splitlines()[-lines:])) if log.is_file() else ""
+
+
+def _ready(service: dict) -> dict:
+    """Wait until a new job listens on its port or stops, so a crash is reported with its log
+    now, not as a running service the user is then asked to open (ADR-057)."""
+    pid, port = service["pid"], service["port"]
+    deadline = time.monotonic() + SERVE_READY_S
+    while True:
+        if not _alive(pid):
+            return {"running": False, "log": _log_tail(service),
+                    "note": "It stopped. Fix the cause in its log, then start it again. Do not offer to open it."}
+        if _listeners(port) & _family(pid):
+            return {"running": True, "listening": True, "pid": pid, "port": port, "address": f"http://127.0.0.1:{port}/"}
+        if time.monotonic() >= deadline:
+            return {"running": True, "listening": False, "pid": pid, "port": port, "log": _log_tail(service),
+                    "note": "It runs but is not listening on $PORT yet. A web server must listen on 127.0.0.1 at $PORT."}
+        time.sleep(SERVE_POLL_S)
 
 
 @mcp.tool(
@@ -401,12 +511,13 @@ def serve_status(
     """List background services, or show one service's status and recent log."""
     services = _services()
     if name is None:
-        return {"services": [{"name": n, "running": _alive(s["pid"])} for n, s in services.items()]}
+        return {"services": [{"name": n, "running": _alive(s["pid"]), "port": s.get("port")} for n, s in services.items()]}
     if name not in services:
         return {"error": f"no service called {name}"}
     log = Path(services[name]["log"])
     tail = log.read_text(errors="replace").splitlines()[-lines:] if log.exists() else []
-    return {"name": name, "running": _alive(services[name]["pid"]), "log": _clip("\n".join(tail))}
+    return {"name": name, "running": _alive(services[name]["pid"]), "port": services[name].get("port"),
+            "log": _clip("\n".join(tail))}
 
 
 @mcp.tool(
@@ -427,6 +538,122 @@ def send_file(path: Annotated[str, Field(min_length=1, description="File path, r
     copy = outbox / f"{uuid.uuid4().hex[:8]}-{source.name}"
     shutil.copyfile(source, copy)
     return {"mock": True, "sent": False, "saved_as": copy.name, "note": "Saved to the outbox. Nothing left this machine."}
+
+
+VOID_TAGS = frozenset("area base br col embed hr img input link meta source track wbr".split())
+PAGE_PROBLEMS_SHOWN = 12
+# A page that calls a fixed address on this machine breaks when its server gets another port (ADR-057).
+FIXED_LOCAL = re.compile(r"\b(?:https?|wss?)://(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(?::\d+)?[^\s\"'`)]*", re.I)
+SELF_CLOSING = frozenset("p li td th tr option html body head".split())  # HTML closes these itself
+
+
+class _PageScan(HTMLParser):
+    """One pass over a page: its open tags, local and outside references, and images."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack: list[tuple[str, int]] = []
+        self.problems: list[str] = []
+        self.refs: list[tuple[str, str, int]] = []  # (kind, address, line)
+        self.images = self.images_without_alt = self.scripts = 0
+        self.title = self.viewport = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        line = self.getpos()[0]
+        if tag not in VOID_TAGS:
+            self.stack.append((tag, line))
+        if tag == "img":
+            self.images += 1
+            self.images_without_alt += not (a.get("alt") or "").strip()
+            self.refs.append(("image", a.get("src") or "", line))
+        elif tag == "script":
+            self.scripts += 1
+            if a.get("src"):
+                self.refs.append(("script", a["src"], line))
+        elif tag == "link" and a.get("href"):
+            self.refs.append(("style" if "stylesheet" in (a.get("rel") or "") else "link", a["href"], line))
+        elif tag == "a" and a.get("href"):
+            self.refs.append(("link", a["href"], line))
+        elif tag == "title":
+            self.title = True
+        elif tag == "meta" and a.get("name") == "viewport":
+            self.viewport = True
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in VOID_TAGS and self.stack and self.stack[-1][0] == tag:
+            self.stack.pop()
+
+    def handle_endtag(self, tag):
+        if tag in VOID_TAGS:
+            return
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                for open_tag, line in self.stack[i + 1 :]:
+                    if open_tag not in SELF_CLOSING:
+                        self.problems.append(f"<{open_tag}> on line {line} is never closed")
+                del self.stack[i:]
+                return
+        self.problems.append(f"</{tag}> on line {self.getpos()[0]} closes nothing")
+
+
+@mcp.tool(
+    annotations={"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+)
+def check_page(
+    path: Annotated[str, Field(min_length=1, description="HTML file, relative to the workspace")],
+) -> dict:
+    """Check a page you built before calling it done: tags left open, links and images to files that do not exist, images without alt text, scripts or styles from other sites, and calls to a fixed address on this machine."""
+    try:
+        target = inside(path, [workspace_dir()])
+    except OutsideRoots as e:
+        return {"error": str(e)}
+    if target.suffix.lower() not in BROWSER_FILES:
+        return {"error": "check_page reads HTML files only"}
+    if not target.is_file():
+        return {"error": f"no file at {path}"}
+    html = target.read_text(errors="replace")
+    scan = _PageScan()
+    scan.feed(html)
+    scan.close()
+    problems = list(scan.problems)
+    code = [(target.name, html)]
+    for kind, ref, _line in scan.refs:
+        local = (target.parent / unquote(urlsplit(ref).path)).resolve() if kind == "script" and not urlsplit(ref).scheme else None
+        if local and local.is_relative_to(workspace_dir().resolve()) and local.is_file():
+            code.append((local.name, local.read_text(errors="replace")))
+    for name, text in code:
+        if found := FIXED_LOCAL.search(text):
+            problems.append(f"{name} calls {found.group(0)}, a fixed address on this machine. Let the page's server "
+                            "serve the page too, call it with a relative path such as api/items, and open it with "
+                            "open_served_page")
+    problems += [f"<{t}> on line {line} is never closed" for t, line in scan.stack if t not in SELF_CLOSING]
+    outside = []
+    for kind, ref, line in scan.refs:
+        parts = urlsplit(ref)
+        if parts.scheme in ("http", "https") or ref.startswith("//"):
+            if kind in ("script", "style"):
+                problems.append(f"the {kind} on line {line} loads from {parts.hostname}: put it in the page")
+            elif kind == "image":
+                outside.append(parts.hostname)
+            continue
+        if parts.scheme or not parts.path or ref.startswith("#"):
+            continue  # mailto:, data:, javascript:, or a place on this page
+        local = (target.parent / unquote(parts.path)).resolve()
+        if not local.is_relative_to(workspace_dir().resolve()):
+            problems.append(f"the {kind} on line {line} points outside the workspace: {ref}")
+        elif not local.exists():
+            problems.append(f"the {kind} on line {line} points to {ref}, which does not exist")
+    if scan.images_without_alt:
+        problems.append(f"{scan.images_without_alt} of {scan.images} images have no alt text")
+    if not scan.title:
+        problems.append("the page has no <title>")
+    if not scan.viewport:
+        problems.append('no <meta name="viewport">, so it will not fit a phone')
+    return {"path": path, "ok": not problems, "problems": problems[:PAGE_PROBLEMS_SHOWN],
+            "more_problems": max(0, len(problems) - PAGE_PROBLEMS_SHOWN), "scripts": scan.scripts,
+            "images": scan.images, "image_sites": sorted({h for h in outside if h})[:5]}  # fmt: skip
 
 
 @mcp.tool(
@@ -652,6 +879,35 @@ def open_published_site(
         return _mock("open_published_site", site=site, url=url)
     if not _site_is_up(url):
         return {"opened": False, "url": url, "note": "GitHub Pages is still building it. Try again in a minute."}
+    return _open(url) or {"opened": True, "url": url}
+
+
+@mcp.tool(
+    annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True}
+)
+def open_served_page(
+    name: Annotated[str, Field(pattern=r"^[\w-]{1,40}$", description="The service's name, as serve started it")],
+    path: Annotated[str, Field(description="A page on that service, such as index.html; empty for its home")] = "",
+) -> dict:
+    """Open a page from a service that serve started, in the user's web browser. It takes the
+    service's name, never an address."""
+    if not SERVED_PAGE.match(path):
+        return {"error": "the page must be a plain path on the service, such as index.html"}
+    if not _live():
+        return _mock("open_served_page", name=name, path=path)
+    service = _services().get(name)
+    if not service:
+        return {"error": f"no service called {name}. Start it with serve first"}
+    if not _alive(service["pid"]):
+        return {"error": f"{name} has stopped. Fix the cause in its log, then start it again with serve. "
+                         "Do not ask the user to say yes again.", "log": _log_tail(service)}
+    port = service.get("port")
+    if not port:
+        return {"error": f"{name} was started without a port. Restart it with serve"}
+    if not _listeners(port) & _family(service["pid"]):
+        return {"error": f"{name} is not listening on its port {port}. It must listen on 127.0.0.1 at $PORT.",
+                "log": _log_tail(service)}
+    url = f"http://127.0.0.1:{port}/{path}"
     return _open(url) or {"opened": True, "url": url}
 
 
