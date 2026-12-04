@@ -101,3 +101,24 @@ def test_a_crashing_check_is_reported_and_the_rest_still_run(cfg, monkeypatch):
 def test_slow_sections_pass_on_this_repo(cfg):
     results = run_checks(cfg, ["mcp", "turn"])
     assert [r for r in results if r.status == "fail"] == []
+
+
+@pytest.mark.parametrize(("status", "body", "want"), [
+    (200, {"permissions": {"push": True}}, "ok"), (200, {"permissions": {"push": False}}, "fail"),
+    (401, {"message": "Bad credentials"}, "fail"), (404, {}, "fail"),
+])  # fmt: skip
+def test_the_pages_token_is_checked_with_one_read(monkeypatch, status, body, want):
+    """Dec 4: a dead token on the Pi made every publish fail, with no sign of it before (ADR-059)."""
+    import httpx
+
+    monkeypatch.setenv("ME3_PAGES_REPO", "someone/sites")
+    monkeypatch.setenv("ME3_PAGES_TOKEN", "test-only")
+    calls = []
+
+    def get(url, **kw):
+        calls.append(url)
+        return httpx.Response(status, json=body, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", get)
+    (result,) = list(doctor._check_pages_token())
+    assert result[0] == want and calls == ["https://api.github.com/repos/someone/sites"]

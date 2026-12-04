@@ -359,6 +359,7 @@ def check_reachability(cfg: Config) -> Iterator[tuple]:
         median, worst = times[len(times) // 2], times[-1]
         detail = f"handshake median {median:.0f} ms, worst {worst:.0f} ms"
         yield _warn(host, f"{detail}, slow") if median > SLOW_TLS_MS else _ok(host, detail)
+    yield from _check_pages_token()
     url = os.environ.get("ME3_PHONE_BRIDGE_URL")
     if url:  # asks the bridge if it is up: nothing is sent (ADR-024)
         headers = {"X-Bridge-Token": os.environ.get("ME3_PHONE_BRIDGE_TOKEN", "")}
@@ -368,6 +369,32 @@ def check_reachability(cfg: Config) -> Iterator[tuple]:
             yield _warn("phone bridge", type(e).__name__, "start scripts/mac_phone_bridge.py on the Mac")
         else:
             yield _ok("phone bridge") if code == 200 else _warn("phone bridge", f"HTTP {code}", "check the token and --allow-from")
+
+
+def _check_pages_token() -> Iterator[tuple]:
+    """Reads the publish repo with the token: one free GET, nothing written (ADR-049, ADR-059).
+    A dead token on the Pi made every publish fail on Dec 4, with no sign of it before."""
+    repo, token = os.environ.get("ME3_PAGES_REPO", "").strip(), os.environ.get("ME3_PAGES_TOKEN", "").strip()
+    if not (repo and token):
+        return
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "me3-voice-agent"}  # fmt: skip
+    try:
+        r = httpx.get(f"https://api.github.com/repos/{repo}", headers=headers, timeout=5.0, trust_env=False)
+    except httpx.HTTPError as e:
+        yield _warn("pages token", type(e).__name__, "check the network")
+        return
+    if r.status_code == 401:
+        yield _fail("pages token", "GitHub says it is invalid or expired", "make a new token, put it in ME3_PAGES_TOKEN")
+    elif r.status_code == 404:
+        yield _fail("pages token", f"cannot see {repo}", "give the token access to that repo")
+    elif r.status_code != 200:
+        yield _warn("pages token", f"HTTP {r.status_code}", "check the token on GitHub")
+    elif not (r.json().get("permissions") or {}).get("push"):
+        yield _fail("pages token", f"cannot write to {repo}", "the token needs Contents read and write")
+    else:
+        expires = r.headers.get("github-authentication-token-expiration", "no expiry date")
+        yield _ok("pages token", f"can write to {repo}, expires {expires}")
 
 
 def tls_handshake_ms(host: str) -> float:
