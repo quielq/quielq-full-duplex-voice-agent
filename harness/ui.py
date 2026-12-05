@@ -83,13 +83,52 @@ STEP_LABELS = {
     "set_thermostat": "Changing the thermostat",
 }
 
-# The question card and the project card (ADR-051).
-BUILD_TOOLS = {"write_file", "edit_file"}
+# The question card and the project card (ADR-051). The card reads the project folder itself, so
+# a project reopened in a later session shows its files too, not only its link (ADR-060).
+BUILD_TOOLS = {"write_file", "edit_file", "export_table"}
+PROJECT_TOOLS = BUILD_TOOLS | {"check_page", "open_in_browser", "publish_site"}
 FILES_SHOWN = 6
+PROJECT_FILES_SCANNED = 500  # a folder this big is still one cheap listing
+TITLE_TAG = re.compile(r"<title>([^<]{1,120})</title>", re.I)
+MAIN_FIRST = (".html", ".js", ".json", ".css", ".py", ".md")
 HOLD_ENDED = {"committed", "committed_mock", "commit_failed", "undone", "denied_user", "denied_timeout", "denied_no_answer",
               "dropped_unannounced", "superseded", "timeout", "tool_error"}  # fmt: skip
 # Only a link a real publish returned is shown, and only on GitHub Pages.
 PAGES_URL = re.compile(r"https://[a-z0-9-]+\.github\.io/[A-Za-z0-9._/-]*")
+
+
+def project_folder(path: str) -> str:
+    """The project a workspace path belongs to: its top folder. A loose file is not a project."""
+    folder, _, _ = str(path or "").strip("/").rpartition("/")
+    top = folder.split("/")[0]
+    return "" if top.startswith(".") or top in ("", "..") else top
+
+
+def project_summary(workspace: Path, folder: str) -> dict:
+    """What the project card shows from disk: the page title, the main files, how many there are,
+    and when it last changed. Hidden files and .versions are left out."""
+    root = workspace / folder
+    files: list[tuple[str, float]] = []
+    if root.is_dir() and not root.is_symlink():
+        for i, p in enumerate(root.rglob("*")):
+            if i >= PROJECT_FILES_SCANNED:
+                break
+            rel = p.relative_to(root)
+            if p.is_file() and not any(part.startswith(".") for part in rel.parts):
+                files.append((str(rel), p.stat().st_mtime))
+    def rank(item: tuple[str, float]) -> tuple:
+        name = item[0]
+        kind = next((i for i, ext in enumerate(MAIN_FIRST) if name.lower().endswith(ext)), len(MAIN_FIRST))
+        return (name != "index.html", "/" in name, kind, name)
+    title = ""
+    index = root / "index.html"
+    if index.is_file():
+        with contextlib.suppress(OSError):
+            if m := TITLE_TAG.search(index.read_text(errors="replace")[:20_000]):
+                title = " ".join(m.group(1).split())[:60]
+    newest = max((t for _, t in files), default=0.0)
+    return {"title": title, "files": [n for n, _ in sorted(files, key=rank)[:FILES_SHOWN]],
+            "count": len(files), "updated": time.strftime("%H:%M", time.localtime(newest)) if newest else ""}
 
 
 def step_label(tool: str, args: dict | None) -> str:
@@ -199,6 +238,7 @@ class UiState:
         self._reply_open = False
         self.ask: dict | None = None    # the held action waiting on the user, for the question card
         self.work: dict | None = None   # the project being built, for the project card
+        self._check_folder = ""         # the project whose check_page is running
         self._asked: tuple[str, str] | None = None  # the confirmed question, shown again in the undo window
 
     def set_agent(self, agent: Agent, *, announce: bool = False) -> None:
@@ -245,6 +285,7 @@ class UiState:
         self.step = ""
         if parsed.get("status") in ("waiting_for_undo", "needs_confirmation"):
             return  # not run yet, so not a success or a failure
+        self._build_end(name, parsed)
         failed = "error" in parsed or parsed.get("status") in ("denied", "not_done")
         self._set_mood("sad" if failed else "happy")
         if "now_playing" in parsed:
@@ -252,24 +293,52 @@ class UiState:
         elif name == "stop_music" and not failed:
             self.music["playing"] = False
 
+    def _project(self, folder: str, state: str | None = None) -> None:
+        """Follow ``folder`` on the card, read from disk, and set its state when one is given."""
+        if not folder:
+            return
+        if not self.work or self.work["folder"] != folder:
+            self.work = {"folder": folder, "state": "building", "url": "", "where": "", "address": "", "seen": []}
+        summary = project_summary(self._data_dir / "workspace", folder)
+        if not summary["count"] and self.work["seen"]:  # not on this disk, as in the face's demo
+            summary.update(files=self.work["seen"][-FILES_SHOWN:], count=len(self.work["seen"]))
+        self.work.update(summary)
+        if state:
+            self.work["state"] = state
+
     def _build(self, name: str, args: dict) -> None:
-        """A file written or a site published: what the project card shows."""
+        """A tool that touches a project: the card follows that folder (ADR-051, ADR-060)."""
         if name in BUILD_TOOLS:
-            path = str(args.get("path") or "")
-            folder, _, file = path.rpartition("/")
-            folder = folder.split("/")[0]
-            if not folder:
-                return  # a loose file in the workspace is not a project
-            if not self.work or self.work["folder"] != folder:
-                self.work = {"folder": folder, "files": [], "url": "", "state": "building"}
-            files = [f for f in self.work["files"] if f != file] + [file]
-            self.work["files"] = files[-FILES_SHOWN:]
-            self.work["state"] = "building"
+            path = str(args.get("path") or "").strip("/")
+            folder = project_folder(path)
+            if folder and self.work and self.work["folder"] == folder:
+                name_in = path.split("/", 1)[1]
+                self.work["seen"] = [f for f in self.work["seen"] if f != name_in] + [name_in]
+            elif folder:
+                self._project(folder)
+                self.work["seen"] = [path.split("/", 1)[1]]
+            self._project(folder, "building")
+        elif name == "check_page":
+            self._check_folder = project_folder(args.get("path", ""))
+            self._project(self._check_folder)
+        elif name == "open_in_browser":
+            self._project(project_folder(args.get("path", "")))
         elif name == "publish_site":
-            folder = str(args.get("folder") or "").strip("/").split("/")[0]
-            if not self.work or self.work["folder"] != folder:
-                self.work = {"folder": folder, "files": [], "url": "", "state": "building"}
-            self.work["site"] = str(args.get("site") or "")
+            self._project(str(args.get("folder") or "").strip("/").split("/")[0])
+            if self.work:
+                self.work["site"] = str(args.get("site") or "")
+        elif name == "serve" and args.get("command"):
+            folders = [project_folder(w) for w in str(args["command"]).split()]
+            self._project(next((f for f in folders if f and (self._data_dir / "workspace" / f).is_dir()), ""))
+
+    def _build_end(self, name: str, parsed: dict) -> None:
+        """Results that move a project on: a check, and a service that is listening."""
+        if not self.work:
+            return
+        if name == "check_page" and self._check_folder == self.work["folder"] and "ok" in parsed:
+            self._project(self._check_folder, "checked" if parsed["ok"] else "fixing")
+        elif name == "serve" and str(parsed.get("address", "")).startswith("http://127.0.0.1:"):
+            self.work.update(state="served", where="served", address=str(parsed["address"])[:80])
 
     def _hold(self, rec: dict) -> None:
         """The question card follows the tool policy's own events, never the model's words."""
@@ -288,11 +357,19 @@ class UiState:
             self.ask = None
         if decision in HOLD_ENDED and self._asked and self._asked[0] == tool:
             self._asked = None
-        if decision == "committed" and tool == "publish_site" and self.work:
+        if not self.work:
+            return
+        if decision == "committed" and tool == "publish_site":
             if url := PAGES_URL.search(str(rec.get("result", ""))):
-                self.work.update(url=url.group(0), state="published")
-        elif decision == "commit_failed" and tool == "publish_site" and self.work:
+                self._project(self.work["folder"], "published")
+                self.work["url"] = url.group(0)
+        elif decision == "committed_mock" and tool == "publish_site":
+            self.work["state"] = "not_published"
+        elif decision == "commit_failed" and tool == "publish_site":
             self.work["state"] = "failed"
+        elif decision == "committed" and tool in ("open_in_browser", "open_served_page", "open_published_site"):
+            where = {"open_in_browser": "screen", "open_served_page": "served", "open_published_site": "web"}[tool]
+            self.work.update(state="opened", where=where)
 
     def on_event(self, rec: dict) -> None:
         event = rec["event"]

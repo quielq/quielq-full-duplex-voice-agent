@@ -68,6 +68,12 @@ ME3_WORKSPACE_LIVE=1 ME3_TOOL_STAGES=search=tavily,delegate=anthropic uv run pyt
 uv run python -m bench.run_report --live
 ```
 
+On the Mac, copy the Pi's run logs over, so the run can be read once the Pi is off:
+
+```bash
+uv run python -m bench.pi_logs --report
+```
+
 ```bash
 uv run python -m bench.cost_ledger
 ```

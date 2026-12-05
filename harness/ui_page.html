@@ -256,12 +256,13 @@
   #work-card h2 { display: flex; justify-content: space-between; gap: 8px; }
   #work-state { font-weight: 600; color: var(--glow); }
   #work-card[data-state="published"] #work-state { color: #7ee0a1; }
-  #work-card[data-state="failed"] #work-state { color: var(--warn); }
-  #work-folder { font-size: 17px; font-weight: 600; margin-bottom: 6px; overflow-wrap: anywhere; }
+  #work-card[data-state="failed"] #work-state, #work-card[data-state="fixing"] #work-state { color: var(--warn); }
+  #work-folder { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+  #work-meta { margin-bottom: 6px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   #work-files { display: flex; flex-wrap: wrap; gap: 4px; }
   #work-files span { padding: 2px 8px; border-radius: 6px; background: var(--card-2); color: var(--muted); font-size: 13px;
                      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  #work-files span:last-child { color: var(--text); }
+  #work-files span:first-child { color: var(--text); }
   #work-url { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, #7ee0a1 14%, var(--card-2));
               font: 600 15px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   #work-url small { display: block; margin-bottom: 2px; color: var(--muted); font: 500 12px system-ui, sans-serif; }
@@ -411,8 +412,9 @@
       <div class="card" id="work-card" hidden>
         <h2><span>Project</span><span id="work-state"></span></h2>
         <div id="work-folder"></div>
+        <div id="work-meta"></div>
         <div id="work-files"></div>
-        <div id="work-url" hidden><small>Live at</small><span></span></div>
+        <div id="work-url" hidden><small></small><span></span></div>
       </div>
       <div class="card"><h2>Lights</h2><div id="lights"></div></div>
       <div class="card" id="thermo-card"><h2>Thermostat</h2><div class="thermo" id="thermo">
@@ -499,7 +501,10 @@
     "Set a timer for ten minutes",
     "What's the weather in Quezon City?",
   ];
-  const WORK_STATES = { building: "Building", published: "Published", failed: "Publish failed" };
+  // One state at a time, in the order a project moves (ADR-060).
+  const WORK_STATES = { building: "Building", fixing: "Fixing problems", checked: "Checked", opened: "Open",
+                        served: "Running", published: "Published", failed: "Publish failed",
+                        not_published: "Publishing is off" };
 
   const allowed = (tool) => !!state && state.screen_tools.includes(tool);
 
@@ -677,12 +682,21 @@
     const busy = activity === "working" || activity === "thinking";
     $("work-state").textContent = waiting ? (a.kind === "undo" ? "Publishing soon" : "Waiting for your yes")
       : w.state === "building" && !busy ? "Built" : WORK_STATES[w.state] || "";
-    $("work-folder").textContent = w.folder;
+    $("work-folder").textContent = w.title || w.folder;
+    const count = w.count === 1 ? "1 file" : `${w.count || 0} files`;
+    $("work-meta").textContent = [w.title ? w.folder : "", count, w.updated ? `changed ${w.updated}` : ""]
+      .filter(Boolean).join(" · ");
     const files = $("work-files");
     files.textContent = "";
-    for (const f of w.files) files.append(el("span", "", f));
-    $("work-url").hidden = !w.url;
-    $("work-url").querySelector("span").textContent = w.url;
+    for (const f of w.files || []) files.append(el("span", "", f));
+    if ((w.count || 0) > (w.files || []).length) files.append(el("span", "", `+${w.count - w.files.length} more`));
+    // Where to see it: the public link first, then a running service, then this screen.
+    const [label, where] = w.url ? ["Live at", w.url]
+      : w.address ? ["Running at", w.address]
+      : w.where === "screen" ? ["Open on this screen", `${w.folder}/index.html`] : ["", ""];
+    $("work-url").hidden = !where;
+    $("work-url").querySelector("small").textContent = label;
+    $("work-url").querySelector("span").textContent = where;
   }
 
   function drawHint(s) {

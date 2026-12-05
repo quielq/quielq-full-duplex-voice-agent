@@ -56,7 +56,9 @@ MAX_SEND_BYTES = 10_000_000
 ENV_ALLOWED = ("LANG", "LC_ALL", "TERM")
 BROWSER_FILES = (".html", ".htm")
 BROWSER_ENV = ("HOME", "USER", "LANG", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
-OPENER_TIMEOUT_S = 8   # under the policy timeout
+# The opener counts as done unless it fails within this time. xdg-open can stay open for as long
+# as the browser it started, so waiting for it to exit reported a page that was open as a failure.
+OPENER_WAIT_S = 2.0
 # publish_site (ADR-049): web files only, small sites only, one repo named in .env.
 PAGES_FILES = frozenset(".html .htm .css .js .mjs .json .txt .xml .svg .png .jpg .jpeg .gif .webp .ico "
                         ".woff .woff2 .ttf .otf .webmanifest .map".split())  # fmt: skip
@@ -70,13 +72,16 @@ PAGES_PROVIDER = "github_pages"
 GITHUB_API = "https://api.github.com"
 GITHUB_API_VERSION = "2022-11-28"   # supported until March 10, 2028 (docs.github.com, API versions)
 # open_published_site (ADR-049): GitHub Pages builds for about a minute, so wait a little for the page.
-SITE_UP_TRIES = 6
 SERVED_PAGE = re.compile(r"^(?!/)(?!.*\.\.)[\w./-]{0,200}$")  # a path on the service, never an address
 SERVE_READY_S = 4.0   # how long serve waits for a new job to listen or fail, under the policy timeout
 SERVE_POLL_S = 0.1
 LOG_TAIL_LINES = 15
 SITE_UP_WAIT_S = 3.0
 SITE_UP_TIMEOUT_S = 3.0
+# One deadline for the whole wait, so the wait plus the opener stays under the policy's 30 s.
+# Six tries had no deadline and could take about 41 s: the policy reported a failure and the
+# server opened the page anyway (ADR-060).
+SITE_UP_BUDGET_S = 18.0
 
 
 def _live() -> bool:
@@ -748,10 +753,15 @@ def _open(target: str) -> dict | None:
         return {"error": "this machine has no way to open a browser"}
     env = {k: os.environ[k] for k in BROWSER_ENV if k in os.environ} | {"PATH": SAFE_PATH}
     try:
-        subprocess.run([opener, target], env=env, check=True, capture_output=True, timeout=OPENER_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError):
+        proc = subprocess.Popen([opener, target], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)  # fmt: skip
+    except OSError:
         return {"error": "the browser could not be opened"}
-    return None
+    try:
+        code = proc.wait(timeout=OPENER_WAIT_S)
+    except subprocess.TimeoutExpired:
+        return None  # still running: it is the browser, or waiting on it, so the page is open
+    return {"error": "the browser could not be opened"} if code else None
 
 
 class PagesError(RuntimeError):
@@ -919,16 +929,20 @@ def _remember_site(site: str, url: str) -> None:
 
 def _site_is_up(url: str) -> bool:
     """True once GitHub Pages serves the page. Asks a few times, since a new site takes a while."""
+    deadline = time.monotonic() + SITE_UP_BUDGET_S
     with httpx.Client(timeout=SITE_UP_TIMEOUT_S, trust_env=False, headers={"User-Agent": "me3-voice-agent"}) as http:
-        for attempt in range(SITE_UP_TRIES):
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
             try:
-                if http.get(url).status_code == 200:
+                if http.get(url, timeout=min(SITE_UP_TIMEOUT_S, left)).status_code == 200:
                     return True
             except httpx.HTTPError:
                 pass
-            if attempt + 1 < SITE_UP_TRIES:
-                time.sleep(SITE_UP_WAIT_S)
-    return False
+            if deadline - time.monotonic() <= SITE_UP_WAIT_S:
+                return False
+            time.sleep(SITE_UP_WAIT_S)
 
 
 @mcp.tool(
