@@ -108,6 +108,8 @@ assert MOCK_NOTE.startswith(RESULT_NOTE_PREFIX) and FAILED_NOTE.startswith(RESUL
 
 # Fields a held tool's own server sets: where a page went, what opened. Only plain paths and
 # addresses pass, so no file, page, or command text reaches the user role (ADR-023, ADR-061).
+EXPIRED_NOTE = ("Not done, and nothing is waiting: the question had no answer, so it was dropped. If the "
+                "user asks again, call {tool} again, and the device will ask again.")
 NOTE_FACTS = ("url", "opened", "published", "path")
 _FACT_RE = re.compile(r"^[\w./:#~+-]{1,160}$")
 
@@ -385,6 +387,11 @@ class ToolPolicy:
         self.plays_audio = False
         # The workspace, so a service's script is checked before anyone is asked; set by the bot.
         self.workspace: Path | None = None
+        # The conversation itself (ADR-062). A call from an eager end of turn carries the provisional
+        # copy Pipecat ran the reply on, so writing to ``params.context`` changed a copy nobody read:
+        # every write-back on the Dec 5 Pi run logged write_back_missed, and the model kept seeing
+        # needs_confirmation after the tool ran. Set by the bot; tests without it use params.context.
+        self.context = None
         replies = config.get("reply_templates") or {}
         self._templates: dict[str, str] = replies.get("templates") or {} if replies.get("enabled") else {}
         self._compound_re = _word_re(replies.get("compound_words") or ["and"])
@@ -536,8 +543,11 @@ class ToolPolicy:
         return (approved is not None and args.get("action") in ("start", "restart")
                 and (command is None or command == approved))
 
+    def _context(self, params: FunctionCallParams):
+        return self.context if self.context is not None else params.context
+
     def _sounds_compound(self, params: FunctionCallParams) -> bool:
-        users = [m for m in params.context.get_messages() if m.get("role") == "user"]
+        users = [m for m in self._context(params).get_messages() if m.get("role") == "user"]
         content = users[-1].get("content") if users else ""
         text = content if isinstance(content, str) else ""
         return bool(self._compound_re.search(text) or re.search(r"[,;.?!]\s+\S", text))
@@ -565,7 +575,7 @@ class ToolPolicy:
         async def reached_context() -> None:
             # Speech outside an LLM response never reaches the context by itself here, so the
             # reply goes in directly, after its tool message. A barge-in does not trim it.
-            params.context.add_message({"role": "assistant", "content": reply})
+            self._context(params).add_message({"role": "assistant", "content": reply})
 
         await params.result_callback(
             result, properties=FunctionCallResultProperties(run_llm=False, on_context_updated=reached_context)
@@ -625,7 +635,7 @@ class ToolPolicy:
 
         async def reached_context() -> None:
             action.in_context = True
-            action.params.context.add_message({"role": "assistant", "content": question})
+            self._context(action.params).add_message({"role": "assistant", "content": question})
             self._write_back(action)
 
         result = {"status": "needs_confirmation",
@@ -644,7 +654,9 @@ class ToolPolicy:
 
     async def _confirm_expiry(self, action: HeldAction, wait_s: float) -> None:
         await asyncio.sleep(wait_s)
-        self._finish(action, "denied_timeout", {"status": "not_done", "reason": "no answer"})
+        # Said plainly, so a later request asks again instead of "I've asked your device" (ADR-062).
+        self._finish(action, "denied_timeout", {"status": "not_done", "reason": "no answer",
+                                                "note": EXPIRED_NOTE.format(tool=action.rule.name)})
 
     async def _announce_expiry(self, action: HeldAction) -> None:
         await asyncio.sleep(self._cfg["defaults"]["announce_wait_s"])
@@ -761,7 +773,7 @@ class ToolPolicy:
     def _write_back(self, action: HeldAction) -> None:
         if action.outcome is None or not action.in_context:
             return
-        for message in reversed(action.params.context.messages):
+        for message in reversed(self._context(action.params).messages):
             if message.get("role") == "tool" and message.get("tool_call_id") == action.params.tool_call_id:
                 message["content"] = json.dumps(action.outcome, ensure_ascii=False, default=str)
                 return
@@ -854,7 +866,7 @@ class ToolPolicy:
         already. Only once the tool message is in context, so a tool call stays next to its result.
         """
         if action.in_context and len(text.split()) <= self.answer_max_words:
-            action.params.context.add_message({"role": "user", "content": text})
+            self._context(action.params).add_message({"role": "user", "content": text})
 
     async def settled(self, timeout_s: float = 60.0) -> None:
         """Wait out undo windows and commits. Unanswered confirmations do not hold a run open."""
