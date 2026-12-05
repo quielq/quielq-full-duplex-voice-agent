@@ -1,12 +1,80 @@
-# ME3 Architecture Review: Full-Duplex Voice Agent on Raspberry Pi 5
+# Architecture: ME4 document and build agent on the ME3 full-duplex voice agent, Raspberry Pi 5
 
-Revision 2, Oct 21, 2026 · Quiel Quiwa. As-built section added Nov 5, 2026, updated Nov 25, 2026.
+Revision 2, Oct 21, 2026 · Quiel Quiwa. As-built section added Nov 5, 2026, updated Nov 25, 2026. ME4 section added Dec 5, 2026.
+
+Read in this order: "ME4 as built" (what runs on the demo day), then "ME3 as built" (the voice agent it stands on), then the Oct 21 review below them, kept as the design record.
 
 This revision folds in the verification research on Pipecat, providers, licences, and benchmarks. The list of what changed from revision 1 is at the end of the Decisions section. Items marked unverified come from third-party pages or were not checked.
 
-The sections after "As built" are the Oct 21 review, kept as the design record, with dated notes where the build has moved on. Where they disagree with "As built" or an ADR, the newer one wins. For the code itself, see `docs/codebase.md`.
+The sections after "ME3 as built" are the Oct 21 review, kept as the design record, with dated notes where the build has moved on. Where they disagree with the as-built sections or an ADR, the newer one wins. For the code itself, see `docs/codebase.md`.
 
-## As built (Nov 25, 2026)
+## ME4 as built (Dec 5, 2026)
+
+ME4 asks the agent to answer spoken questions about a zip of documents, sometimes with the web, on the Pi alone, judged on speed and on accuracy with references (`docs/me4-checking-day.md`). It runs on the ME3 voice loop unchanged in shape: one Pipecat harness process, local AEC, VAD and audio, and cloud speech, LLM, and voice. What ME4 adds is a second agent, **me4**, with its own scoped tools and prompt, a document pipeline, and a build-and-ship path for pages made from the documents.
+
+![ME4 system](diagrams/me4-system.svg)
+
+### What changed from ME3
+
+| Area | ME3 (Nov 25) | ME4 (Dec 5) | Where |
+| --- | --- | --- | --- |
+| The job | A hands-free home assistant: timers, notes, lights, thermostat, music, messages, research, and sites, each behind a policy | Answer questions about a document zip with a citation, add the web only for public facts, and build, export, open, and publish pages from the documents | ADR-055, ADR-056 |
+| Agent | VIA, the generalist, all ten task servers | The me4 agent: the docs server scoped to its folder, the knowledge server, and the workspace server. Its own prompt (`RESEARCH_PROMPT_VERSION`, r10), keyterms for store and product names. VIA stays the default and gets the same open and export rules (v7) | ADR-039, ADR-055, ADR-057 |
+| Documents | Small text files read whole | A zip of PDFs, Word, slides, and workbooks, unpacked safely, recalculated with LibreOffice, and parsed with every unit's page, slide, or sheet. BM25 on SQLite FTS5; a reranker was measured first and not adopted | ADR-052, ADR-054, ADR-058 |
+| Numbers | Read from text | Every table, from a CSV, a sheet, or a Word or slide table, goes into SQLite. `query_table` runs one read-only SELECT, so counts, sums, and the top five are exact, and ties are named | ADR-053, ADR-059 |
+| Scans | None | Scanned pages and picture slides wait in a vision queue, read by Haiku under their own cap; a page the agent asks for goes first | ADR-052 |
+| Sources | No rule | The source is picked by what the fact is about: the organisation only from the documents, public facts from the web, and each answer names its document and place | ADR-055, ADR-056 |
+| Building | Sites written from research, published to GitHub Pages | Pages built from the documents: data written by `export_table` straight from SQL, so the model never types a figure, checked by `check_page`, served from the sandbox when a page needs a server, opened on the display, published, and now exported to PDF and spreadsheets | ADR-056, ADR-057, ADR-059, ADR-062 |
+| Asking | A read-back, then a spoken yes, then a 5 s undo line | One question per action. Opening, serving, and publishing run right after the yes. The result reaches the model as a note that replaces the earlier status, written to the real conversation, not the eager copy | ADR-060, ADR-061, ADR-062 |
+| Speaking during work | Every sentence between tool calls was spoken | A job says its first line and its last. Narration between steps is dropped by the quiet-work filter | ADR-061, ADR-062 |
+| Screen | Devices, chat, question card | Adds a project card read from the folder on disk, with its files, state, published link, and an "Exported" row; the card follows a project when it is built, read, or opened | ADR-051, ADR-060, ADR-062 |
+| Observability | Event log, run report | Adds `llm_context` (the last six messages of every model request), `write_back_missed`, and `bench.pi_logs` to copy the Pi's logs to the Mac | ADR-060, ADR-061 |
+| Evaluation | Class benchmark: E2E mean 1.46 s, p95 1.96 s on the Pi | ME4 practice set 76 of 78 on r6; the 38 demo questions 37 of 38 on the Mac; retrieval right file and place in the top five for 51 of 70 gold questions | ADR-054, ADR-058, `docs/evals.md` |
+
+### The document path
+
+![ME4 documents](diagrams/me4-documents.svg)
+
+Ingest runs on the morning of the demo (`servers/doc_index.py --zip ... --replace`), about 13 s on the Pi, no spend. LibreOffice computes workbook formulas that have no saved values, with TODAY() as that day, and on the Pi the sandbox mounts each computed copy over its original so a served page reads the values. A question about a count, a sum, or a top value goes to `list_tables` and `query_table`; anything else goes to `local_search` and then `read_document` on the page a hit names; a public fact goes to `search` and `fetch_content`. The answer is one short sentence and its source.
+
+### The build path
+
+![ME4 build and ship](diagrams/me4-build.svg)
+
+A build writes its data with `export_table`, then `index.html` and `app.js` with `write_file` and `edit_file`, then runs `check_page` until it passes. Nothing in the build asks a question; every replaced file is kept in `.versions`. Shipping happens only when the user asks: `export_pdf` (headless Chromium with no network) and `export_table` to `.csv` or `.xlsx` run at once, while `open_in_browser`, `serve`, and `publish_site` each ask one question the harness builds from the real arguments.
+
+### The same flow as text
+
+```mermaid
+flowchart LR
+  subgraph PI["Raspberry Pi 5"]
+    MIC["USB mic"] --> AEC["WebRTC AEC"] --> VAD["Silero VAD"] --> STT["Flux STT + end of turn"]
+    STT --> WIN["Context window<br/>llm_context log"] --> LLM["Haiku 5.5<br/>me4 agent, r10"]
+    LLM --> QW["Quiet-work filter"] --> TTS["Cartesia TTS"] --> SPK["USB speaker"]
+    LLM <--> POL["Tool policy<br/>one question, result note,<br/>real conversation"]
+    POL --> DOCS["docs server<br/>BM25, read-only SQL, vision queue"]
+    POL --> KN["knowledge server<br/>search, fetch"]
+    POL --> WS["workspace server<br/>files, export_table, export_pdf,<br/>check_page, serve in bwrap, open, publish"]
+    DOCS --> IDX[("docs_index.db<br/>doc_tables.db")]
+    WS --> WSD[("workspace/&lt;project&gt;<br/>.versions, exports")]
+    FACE["Robot face<br/>question and project cards"]
+    POL --> FACE
+  end
+  KN --> TAV["Tavily"]
+  WS --> GH["GitHub Pages"]
+  STT -.-> DG["Deepgram"]
+  TTS -.-> CA["Cartesia"]
+  LLM -.-> AN["Anthropic"]
+```
+
+### Limits on the demo day
+
+- The eager-turn fix for the policy's writes (ADR-062) is unit-tested and needs a live mic run with Flux to be seen working.
+- Writing straight into Google Sheets is not built; the `.xlsx` export imports into it.
+- `export_pdf` prints with no network, so pictures from other sites are left out of the PDF.
+- Background builds through `delegate` stay on fakes; a build runs in the voice loop and the user waits for its last line.
+
+## ME3 as built (Nov 25, 2026)
 
 ```mermaid
 flowchart LR
