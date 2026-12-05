@@ -807,7 +807,7 @@ def test_export_pdf_prints_with_no_network_and_cleans_up(data, monkeypatch):
     assert "hidden" not in seen["env"].values()
     site = common.workspace_dir() / "site"
     assert sorted(p.name for p in site.iterdir()) == ["index.html", "page.pdf"]  # the print copy is gone
-    assert not list((common.workspace_dir() / ".tmp").glob("pdf-*"))
+    assert len(seen["env"]["TMPDIR"]) < 40 and not Path(seen["env"]["TMPDIR"]).exists()  # short, and removed
     assert "previous_version" in workspace.export_pdf("site/index.html", "site/page.pdf")
 
 
