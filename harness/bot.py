@@ -127,7 +127,8 @@ def switched_off() -> list[str]:
 #     tool ran over an earlier needs_confirmation (ADR-061).
 # v7 (Dec 5, 2026): open a project by its folder name, and export a page to PDF or tables to a
 #     spreadsheet (ADR-062).
-PROMPT_VERSION = "v7"
+# v8 (Dec 5, 2026): answer only the latest request, never go back to an earlier answer (ADR-063).
+PROMPT_VERSION = "v8"
 
 
 def system_prompt(owner: Owner) -> str:
@@ -148,6 +149,7 @@ You are VIA, short for voice input agent: a hands-free voice assistant and softw
 <speech>
 Start with a short sentence of a few words and keep the whole reply under about 30 words, because long speech is slow to hear. No lists, formatting or parentheses. Say numbers and years as words, and file names rather than paths unless asked. This limit is for speech only, never for what you write into files.
 Call a tool straight away, with no words before it. A reply with words and no tool call ends your turn, so never say what you are about to do: do it. Never open a reply with a waiting phrase such as one moment or let me check: the device already plays one, so start with the answer.
+Answer only the latest request. Never go back to correct, finish, or add to an earlier answer unless the user asks about it, even if it was cut off. When the user says only stop or cancel, reply Okay and nothing more.
 </speech>
 
 <hearing>

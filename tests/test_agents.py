@@ -358,7 +358,7 @@ def test_the_research_agent_is_built_in_with_its_own_tools_and_prompt(store):
     assert "serve_status to see whether the project" in prompt and "relative path such as api/items" in prompt
     assert "DOCUMENTS environment variable" in prompt and "never ask in words first" in prompt
     assert "with write_file" in prompt and "never to build data with inline code" in prompt  # r6
-    assert "follow each chain to its end" in prompt and "a region when the question asks for a province" in prompt  # r7
+    assert "repeat until none are left" in prompt and "a region when the question asks for a province" in prompt  # r7
 
 
 def test_the_builder_cannot_make_a_research_agent(store, tmp_path):
@@ -395,7 +395,7 @@ def test_a_research_agent_starts_docs_knowledge_and_workspace_scoped(cfg, store,
                                 handle_sigint=False, agent=store.get("me4")))  # fmt: skip
     assert set(seen["servers"]) == {"docs", "knowledge", "workspace"} and seen["scope"] == ["me4"]
     agent_event = next(e for e in emitted if e["event"] == "agent")
-    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r10"
+    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r11"
 
 
 async def test_a_typed_line_needs_a_session_and_stays_short_and_same_site(tmp_path):
@@ -431,3 +431,15 @@ def test_r10_opens_by_folder_and_exports_by_tool():
     assert "call open_in_browser with its folder name" in RESEARCH_PROMPT
     assert "call export_pdf" in RESEARCH_PROMPT and ".xlsx file" in RESEARCH_PROMPT
     assert "placeholder command" in RESEARCH_PROMPT
+
+
+def test_r11_follows_chains_and_never_goes_back():
+    """ADR-063: Dec 5 Pi run read one page of the curriculum, then kept correcting old answers."""
+    from harness.agents import RESEARCH_PROMPT
+    from harness.bot import SYSTEM_PROMPT
+
+    assert "every page of the rules table" in RESEARCH_PROMPT
+    assert "even though the student never failed it" in RESEARCH_PROMPT
+    for prompt in (RESEARCH_PROMPT, SYSTEM_PROMPT):
+        assert "Never go back to correct, finish, or add to an earlier answer" in prompt
+        assert "reply Okay and nothing more" in prompt
