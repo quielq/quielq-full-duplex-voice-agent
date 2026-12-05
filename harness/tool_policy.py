@@ -78,13 +78,15 @@ from servers import command_policy
 
 PERMISSIONS = ("auto", "confirm", "disabled")
 HINT_FIELDS = ("read_only_hint", "destructive_hint", "idempotent_hint", "open_world_hint")
-# Fixed text plus the tool name, never tool output (ADR-023, ADR-048).
+# Fixed text plus the tool name, never tool output (ADR-023, ADR-048). The one exception is
+# result_facts below: a few fields our own servers set, in plain path or address form (ADR-061).
 RESULT_NOTE = (
     "(Automatic note, not from the user: {tool} has now run and succeeded. It is done, and nothing "
-    "is waiting for a yes, so if an earlier reply said it was still waiting, that is out of date. "
-    "Its tool result above is current. Any wait announced earlier really happened, so do not "
-    "apologize for it. Tell the user in one short sentence that it is done and what the result "
-    "says, and do not call a tool.)"
+    "is waiting for a yes.{facts} This note is the latest status of {tool}: it replaces any earlier "
+    "status in this conversation, including needs_confirmation, and any earlier reply that said it "
+    "was waiting is out of date. Any wait announced earlier really happened, so do not apologize "
+    "for it. Tell the user in one short sentence that it is done and what the result says, and do "
+    "not call a tool.)"
 )
 
 
@@ -104,10 +106,32 @@ FAILED_NOTE = (
 RESULT_NOTE_PREFIX = RESULT_NOTE.split("{tool}")[0]
 assert MOCK_NOTE.startswith(RESULT_NOTE_PREFIX) and FAILED_NOTE.startswith(RESULT_NOTE_PREFIX)
 
+# Fields a held tool's own server sets: where a page went, what opened. Only plain paths and
+# addresses pass, so no file, page, or command text reaches the user role (ADR-023, ADR-061).
+NOTE_FACTS = ("url", "opened", "published", "path")
+_FACT_RE = re.compile(r"^[\w./:#~+-]{1,160}$")
 
-def result_note(tool: str, kind: str = "done") -> str:
+
+def result_facts(result: Any) -> str:
+    """" The result: url https://...; opened index.html." or "" when no safe field is there."""
+    data = _as_data(result)
+    if not isinstance(data, dict):
+        return ""
+    parts = []
+    for key in NOTE_FACTS:
+        value = data.get(key)
+        if isinstance(value, bool):
+            parts.append(f"{key} {'yes' if value else 'no'}")
+        elif isinstance(value, (str, int)) and _FACT_RE.match(str(value)):
+            parts.append(f"{key} {value}")
+    return f" The result: {'; '.join(parts)}." if parts else ""
+
+
+def result_note(tool: str, kind: str = "done", result: Any = None) -> str:
     note = {"done": RESULT_NOTE, "mock": MOCK_NOTE, "failed": FAILED_NOTE}[kind]
-    return note.format(tool=tool)
+    return note.format(tool=tool, facts=result_facts(result) if kind == "done" else "")
+
+
 # command: a read runs at once, anything else asks (ADR-034). service: a background job always asks.
 GUARDS = {
     "command": lambda args: command_policy.check(str(args.get("command") or "")),
@@ -229,6 +253,7 @@ class ToolRule:
     report_result: bool = True  # held tools only: an LLM reply says how it went
     readback: str = ""  # confirm tools only: the harness asks, from the real arguments
     guard: str = ""  # a name in GUARDS, checked before anyone is asked
+    said: str = ""  # what is spoken after the yes, in place of the shared confirmed phrase (ADR-061)
 
 
 def default_rule(name: str, hints: dict | None, defaults: dict) -> ToolRule:
@@ -253,7 +278,7 @@ def default_rule(name: str, hints: dict | None, defaults: dict) -> ToolRule:
 def apply_override(rule: ToolRule, override: dict | None) -> ToolRule:
     if not override:
         return rule
-    unknown = set(override) - {"permission", "undo_s", "timeout_s", "report_result", "readback", "guard"}
+    unknown = set(override) - {"permission", "undo_s", "timeout_s", "report_result", "readback", "guard", "said"}
     if unknown:
         raise ValueError(f"{rule.name}: unknown tool policy keys {sorted(unknown)}")
     if override.get("guard", "") and override["guard"] not in GUARDS:
@@ -269,6 +294,7 @@ def apply_override(rule: ToolRule, override: dict | None) -> ToolRule:
         report_result=bool(override.get("report_result", rule.report_result)),
         readback=str(override.get("readback", rule.readback)),
         guard=str(override.get("guard", rule.guard)),
+        said=str(override.get("said", rule.said)),
         source="override",
     )
 
@@ -690,7 +716,7 @@ class ToolPolicy:
                      {"status": status, "result": result}, result=str(result)[:300])  # fmt: skip
         if action.rule.report_result and self.report:
             self._decide(action.rule.name, "result_reported", kind=status)
-            await self.report(result_note(action.rule.name, status))
+            await self.report(result_note(action.rule.name, status, result))
         elif failed and self.speak:
             await self.speak(self.phrases["failed"])
 
@@ -740,6 +766,7 @@ class ToolPolicy:
                 message["content"] = json.dumps(action.outcome, ensure_ascii=False, default=str)
                 return
         logger.warning(f"tool policy: no tool message left for {action.rule.name}")
+        self._decide(action.rule.name, "write_back_missed", status=action.outcome.get("status"))
 
     def _finish(self, action: HeldAction, decision: str, outcome: dict, **fields: Any) -> None:
         if action in self._held:
@@ -816,7 +843,7 @@ class ToolPolicy:
             return Verdict("confirmed", self.phrases["confirmed_undo"].format(undo_s=f"{undo_s:g}"))
         action.state = "committing"
         action.task = self._spawn(self._commit(action))
-        return Verdict("confirmed", self.phrases["confirmed_now"])
+        return Verdict("confirmed", action.rule.said or self.phrases["confirmed_now"])
 
     def _yes_to_context(self, action: HeldAction, text: str) -> None:
         """Put a short yes after the question, so the model never sees its question unanswered.

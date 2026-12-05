@@ -17,6 +17,7 @@ here, so the history is never trimmed in the middle of a tool loop.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -27,6 +28,35 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 def _is_user_turn(message: Any) -> bool:
     """A user message that starts a turn: plain dict with role user (tool results use role tool)."""
     return isinstance(message, dict) and message.get("role") == "user"
+
+
+TAIL = 6  # messages summarized per request in the event log (ADR-061)
+
+
+def tail_summary(messages: list, n: int = TAIL) -> list[str]:
+    """The last messages as short lines, so a run's log shows what the model was sent.
+
+    A tool message shows its status, the rest their first words. Logs stay out of git.
+    """
+    out = []
+    for m in messages[-n:]:
+        if not isinstance(m, dict):
+            out.append(type(m).__name__)
+            continue
+        role, content = m.get("role", "?"), m.get("content")
+        if m.get("tool_calls"):
+            out.append("assistant: call " + ",".join(c.get("function", {}).get("name", "?") for c in m["tool_calls"]))
+        elif role == "tool":
+            status = content
+            try:
+                status = json.loads(content).get("status", content)
+            except (TypeError, ValueError, AttributeError):
+                pass
+            out.append(f"tool: {str(status)[:40]}")
+        else:
+            text = content if isinstance(content, str) else json.dumps(content, default=str)
+            out.append(f"{role}: {text[:80]}")
+    return out
 
 
 def trim(messages: list, keep_turns: int) -> tuple[list, int]:
@@ -54,4 +84,7 @@ class ContextWindow(FrameProcessor):
                 if self._on_event:
                     self._on_event("context_trimmed", dropped_messages=dropped, kept_messages=len(kept),
                                    keep_turns=self.keep_turns)  # fmt: skip
+            if self._on_event:
+                self._on_event("llm_context", speculative=bool(getattr(frame, "speculation", False)),
+                               messages=len(kept), tail=tail_summary(kept))  # fmt: skip
         await self.push_frame(frame, direction)

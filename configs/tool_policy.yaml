@@ -104,8 +104,11 @@ tools:
     undo_s: 0
     readback: "Open {path} in your browser. Should I do that?"
   # Leaves the machine and anyone can see it, so the harness asks from the real arguments (ADR-049).
+  # The read-back yes is the approval: no second "say cancel" window, and the wait is said (ADR-061).
   publish_site:
+    undo_s: 0
     timeout_s: 45.0   # one request per file, then four more
+    said: "Okay, publishing now. It takes about twenty seconds."
     readback: "Publish the folder {folder} on the public web as {site}. Anyone with the link can see it. Should I do that?"
   # Opens only an address this device published, looked up by name, never one from the model (ADR-049).
   open_published_site:

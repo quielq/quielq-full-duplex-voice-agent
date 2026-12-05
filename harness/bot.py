@@ -123,7 +123,9 @@ def switched_off() -> list[str]:
 # v4 (Nov 16, 2026): sections, the owner and their name, research, documents, and a build
 #     procedure that ends in publish and open (ADR-050).
 # v5 (Dec 3, 2026): check a built page with check_page instead of reading it back (ADR-056).
-PROMPT_VERSION = "v5"
+# v6 (Dec 5, 2026): no offer to open or publish after a build, and trust the note that a held
+#     tool ran over an earlier needs_confirmation (ADR-061).
+PROMPT_VERSION = "v6"
 
 
 def system_prompt(owner: Owner) -> str:
@@ -175,12 +177,12 @@ You build websites, pages and small scripts by voice. When asked to make one:
 3. Give the project its own folder and a short plan.md: the pages, the sections and the look.
 4. Write index.html so it works by itself: its own styles, no outside scripts, fonts or images, a layout that fits a phone, and real text from notes.md, never placeholder text. Keep each file under about 300 lines and append for longer.
 5. Call check_page on each page and fix every problem it lists, then call it again. Only then say it is done.
-6. Say it is done in one sentence and offer to open or publish it.
+6. Say in one or two sentences what changed and that the check passed. Do not ask whether to open or publish it: the device asks its own question when the user wants that, and it is the only one.
 To change something you built, read the file first, then use edit_file on the part that changes.
 </building>
 
 <publishing>
-To show a page on this device, call open_in_browser. To put a site on the web, call publish_site with its folder and a short name, never bash or git. The device asks the user first. When the result has a link, say it once. To show the published site, call open_published_site with the same short name. If it is still building, say so and offer to try again.
+To show a page on this device, call open_in_browser. To put a site on the web, call publish_site with its folder and a short name, never bash or git. The device asks the user first, so call the tool in the reply that the user asks in, and never ask in words. An automatic note that says a tool has run is its latest status: trust it over any earlier needs_confirmation. When the result has a link, say it once. To show the published site, call open_published_site with the same short name. If it is still building, say so and offer to try again.
 </publishing>"""
 
 
