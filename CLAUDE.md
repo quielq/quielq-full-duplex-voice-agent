@@ -105,7 +105,9 @@ General tools (ADR-021, ADR-024): weather and fetch are real by default, and `se
 
 `bash` and `serve` are mocks unless `ME3_WORKSPACE_LIVE=1`. Live, they pass `servers/command_policy.py` (ADR-034: reads run at once, changes and runs ask in plain words, `rm` keeps a copy) and run in `servers/sandbox.py` (`sandbox-exec` on the Mac, `bwrap` on the Pi). With no sandbox they refuse. Never weaken this.
 
-`open_in_browser` is the only tool that leaves the sandbox: one HTML file from the workspace, after a spoken yes, and a mock unless `ME3_WORKSPACE_LIVE=1` (ADR-026). Do not widen it to other file types or to command text without a new ADR.
+`open_in_browser` is the only tool that leaves the sandbox: one HTML or PDF file from the workspace (or a project folder's `index.html`), after a spoken yes, and a mock unless `ME3_WORKSPACE_LIVE=1` (ADR-026, ADR-062). Do not widen it to other file types or to command text without a new ADR.
+
+Exports (ADR-062): `export_pdf` prints a workspace page with headless Chromium and no network (a mock unless `ME3_WORKSPACE_LIVE=1`), and `export_table` also writes `.csv` and `.xlsx`. The tool policy writes to the bot's own context (`ToolPolicy.context`), never the provisional copy an eager turn carries.
 
 Messages and calls are mocks unless `ME3_TOOL_STAGES=comms=bridge`, which needs `scripts/mac_phone_bridge.py` running on the Mac, the bridge settings in `.env`, and `data/contacts.yaml`. Calls need a click on the Mac. Real iMessages went out from the Mac on Nov 6. The bridge cannot run on the Pi (it drives the macOS Messages app); the Pi reaches it over the LAN (`docs/quickstart-details.md`, "Pi: real messages through the Mac"), which has not run yet.
 
