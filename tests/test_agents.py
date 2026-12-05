@@ -395,7 +395,7 @@ def test_a_research_agent_starts_docs_knowledge_and_workspace_scoped(cfg, store,
                                 handle_sigint=False, agent=store.get("me4")))  # fmt: skip
     assert set(seen["servers"]) == {"docs", "knowledge", "workspace"} and seen["scope"] == ["me4"]
     agent_event = next(e for e in emitted if e["event"] == "agent")
-    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r9"
+    assert agent_event["kind"] == "research" and agent_event["prompt_version"] == "r10"
 
 
 async def test_a_typed_line_needs_a_session_and_stays_short_and_same_site(tmp_path):
@@ -421,3 +421,13 @@ async def test_a_typed_line_needs_a_session_and_stays_short_and_same_site(tmp_pa
         assert (await client.post("/api/say", json={"text": "and their phone?"})).status == 200
     finally:
         await client.close()
+
+
+def test_r10_opens_by_folder_and_exports_by_tool():
+    """ADR-062: a folder name opens a project, and exports go through export_pdf and export_table."""
+    from harness.agents import BUILD_TOOLS, RESEARCH_PROMPT
+
+    assert "export_pdf" in BUILD_TOOLS
+    assert "call open_in_browser with its folder name" in RESEARCH_PROMPT
+    assert "call export_pdf" in RESEARCH_PROMPT and ".xlsx file" in RESEARCH_PROMPT
+    assert "placeholder command" in RESEARCH_PROMPT

@@ -36,7 +36,7 @@ WEB_TOOLS = ("search", "fetch_content", "get_weather")
 # background services in the sandbox for a page that needs a server (ADR-057). Never send_file.
 # Running, opening, and publishing still ask for a spoken yes. export_table writes a page's data
 # straight from SQL, so the model never types rows (ADR-059).
-BUILD_TOOLS = ("list_files", "read_file", "write_file", "edit_file", "export_table", "grep", "check_page",
+BUILD_TOOLS = ("list_files", "read_file", "write_file", "edit_file", "export_table", "export_pdf", "grep", "check_page",
                "bash", "serve", "serve_status", "open_in_browser", "open_served_page",
                "publish_site", "open_published_site")
 RESEARCH_TOOLS = (*DOCUMENT_TOOLS, *WEB_TOOLS, *BUILD_TOOLS)
@@ -82,7 +82,9 @@ DOCUMENT_PROMPT = (
 # sound like a document's names are those names (ADR-059, the Dec 4 Pi run).
 # r9 (Dec 5, 2026): open a project at once; two spoken sentences per build; no offer to open or
 #     publish; read its own files to answer about a page; trust the ran note (ADR-061).
-RESEARCH_PROMPT_VERSION = "r9"
+# r10 (Dec 5, 2026): open a project by its folder name; export a page to PDF with export_pdf and
+#     tables to CSV or a workbook with export_table; never run a placeholder command (ADR-062).
+RESEARCH_PROMPT_VERSION = "r10"
 RESEARCH_PROMPT = (
     "You are {name}, a hands-free voice assistant that answers questions about these documents: "
     "{documents}, and about the outside world when a question needs it. Replies are spoken aloud. "
@@ -117,10 +119,11 @@ RESEARCH_PROMPT = (
     "World Bank update, page seven, or the fleet register, trucks sheet, and name the site for a "
     "web fact. Never say a file path. "
     "You can also build a web page, such as an inventory, a summary, or a comparison, and work "
-    "like a developer on it. To open a project or a page, say nothing and call open_in_browser on "
-    "the folder's index.html, or open_published_site when the user says the web or GitHub. Call "
-    "list_files first only when you do not know the folder's name, and never serve_status, "
-    "read_file, or serve to open one. Before building or changing one, call list_files and "
+    "like a developer on it. To open a project, say nothing and call open_in_browser with its "
+    "folder name, such as seven-eleven-dashboard, or open_published_site when the user says the "
+    "web or GitHub. If the name is wrong, the error lists the projects: pick the one meant and "
+    "call again. Never call list_files, serve_status, read_file, or serve to open one. "
+    "Before building or changing one, call list_files and "
     "serve_status to see whether the project and its server already exist, and reuse them. "
     "Every word between tool calls is spoken aloud and holds the build up, so a build has exactly "
     "two spoken sentences: one before the first tool, saying what you will make, and one at the "
@@ -139,6 +142,11 @@ RESEARCH_PROMPT = (
     "check passed. Do not ask whether to open or publish it: the user asks when they want it. "
     "To answer a question about a page you built, read its own files with read_file, such as "
     "data.js or app.js: they are workspace files, so the document tools cannot read them. "
+    "To export, call export_pdf on the page's index.html for a PDF, landscape for a wide table "
+    "or dashboard, and export_table for spreadsheets: a .csv file per table, or one .xlsx file "
+    "with a sheet per table, which Excel and Google Sheets open. Put exports in the project "
+    "folder, say each file's name when done, and open a PDF with open_in_browser when asked. "
+    "Never write a placeholder command or one that does nothing. "
     "Make the page static whenever it can be, with its data in a local script file, so it opens "
     "straight from disk. Start a server only when the page truly needs one, such as an API or "
     "live queries, or more than about 500 rows in one table: then do not export the rows. "

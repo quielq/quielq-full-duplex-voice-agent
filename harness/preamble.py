@@ -19,6 +19,13 @@ answering response before speech starts. The
 dropped words never reach the TTS, so they stay out of the context too. Pipecat announces a
 tool call with ``FunctionCallsStartedFrame``, a system frame that can overtake queued text, so
 the call is remembered for the rest of the response.
+
+``turn_id`` turns on quiet work (ADR-062), on in the bot: once the model has said one line in a
+user turn, each later response in that turn is held as ``hold_all`` holds it. A response that
+calls another tool is dropped, and the one that ends the job is said. So a build says its first
+line and its last, not "I'll read the page next" before every step: the Dec 5 chart build said
+six lines over 69 s though the prompt allowed two. The first line of a turn is never held, so a
+plain answer, or the answer after one quick tool, starts as fast as before.
 """
 
 from __future__ import annotations
@@ -72,10 +79,12 @@ def _norm(text: str) -> str:
 
 class PreambleFilter(FrameProcessor):
     def __init__(self, on_event: Callable[..., object] | None = None, starts=STARTS, *, hold_all: bool = False,
-                 **kwargs):  # fmt: skip
+                 turn_id: Callable[[], int] | None = None, **kwargs):  # fmt: skip
         super().__init__(**kwargs)
         self._starts = tuple(starts)
-        self._hold_all = hold_all
+        self._always_hold = hold_all
+        self._turn_id = turn_id
+        self._spoken_turn: int | None = None  # the user turn in which a line was said
         self._on_event = on_event or (lambda *a, **k: None)
         self._reset()
 
@@ -83,6 +92,12 @@ class PreambleFilter(FrameProcessor):
         self._held: list[LLMTextFrame] = []
         self._deciding = True  # still at the start of the response
         self._tool_called = False
+        self._hold_all = self._always_hold or (
+            self._turn_id is not None and self._spoken_turn is not None and self._spoken_turn == self._turn_id())
+
+    def _said(self, frames) -> None:
+        if self._turn_id is not None and any(f.text.strip() for f in frames):
+            self._spoken_turn = self._turn_id()
 
     def _text(self) -> str:
         return "".join(f.text for f in self._held)
@@ -96,12 +111,14 @@ class PreambleFilter(FrameProcessor):
     async def _release(self) -> None:
         held, self._held = self._held, []
         self._deciding = False
+        self._said(held)
         for f in held:
             await self.push_frame(f, FrameDirection.DOWNSTREAM)
 
     def _drop(self) -> None:
         if self._held:
-            self._on_event("preamble_dropped", text=self._text().strip()[:120])
+            self._on_event("preamble_dropped", text=self._text().strip()[:120],
+                           **({"quiet": True} if self._hold_all and not self._always_hold else {}))
         self._held = []
         self._deciding = self._hold_all  # hold_all keeps holding text after the call too
 
@@ -123,6 +140,8 @@ class PreambleFilter(FrameProcessor):
         elif isinstance(frame, LLMTextFrame) and self._deciding:
             await self._on_text(frame)
             return
+        elif isinstance(frame, LLMTextFrame):
+            self._said([frame])
         elif isinstance(frame, LLMFullResponseEndFrame):
             if self._held and self._tool_called:
                 self._drop()
