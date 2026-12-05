@@ -804,6 +804,7 @@ class ToolPolicy:
                           f"{when}. If asked, say it is about to happen or has happened, never that it waits "
                           "for a yes. Do not call this tool again."}  # fmt: skip
         self._write_back(action)
+        self._yes_to_context(action, text)
         if undo_s > 0:
             action.state = "undo"
             action.announced = True
@@ -816,6 +817,17 @@ class ToolPolicy:
         action.state = "committing"
         action.task = self._spawn(self._commit(action))
         return Verdict("confirmed", self.phrases["confirmed_now"])
+
+    def _yes_to_context(self, action: HeldAction, text: str) -> None:
+        """Put a short yes after the question, so the model never sees its question unanswered.
+
+        A short answer is dropped before the LLM (``answer_max_words``), so without this the
+        model read "Should I do that?" with no reply, then the result note, and told the user the
+        tool still waited for a yes (ADR-060). A longer yes reaches the LLM as a user message
+        already. Only once the tool message is in context, so a tool call stays next to its result.
+        """
+        if action.in_context and len(text.split()) <= self.answer_max_words:
+            action.params.context.add_message({"role": "user", "content": text})
 
     async def settled(self, timeout_s: float = 60.0) -> None:
         """Wait out undo windows and commits. Unanswered confirmations do not hold a run open."""

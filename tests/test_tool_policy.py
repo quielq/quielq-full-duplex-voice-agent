@@ -173,6 +173,33 @@ async def test_a_yes_counts_only_after_the_readback_has_played(policy, monkeypat
     await policy.close()
 
 
+async def test_a_short_yes_follows_the_question_in_context(policy, monkeypatch):
+    # ADR-060: the yes was dropped before the LLM, so the model saw its question unanswered
+    # and said the open still waited for a yes, after it had opened.
+    _replace_params(monkeypatch)
+    speaker(policy)
+    params = fake_params("open_published_site")
+    rule = ToolRule("open_published_site", "confirm", 0.0, 10.0, readback="Open {a}. Should I do that?")
+    await policy.handle(rule, Calls(), params)
+    assert policy.on_transcript("Yes.").decision == "confirmed"
+    await policy.settled()
+    roles = [(m["role"], m["content"] if m["role"] != "tool" else json.loads(m["content"])["status"])
+             for m in params.context.messages]  # fmt: skip
+    assert roles == [("tool", "done"), ("assistant", "Open 1. Should I do that?"), ("user", "Yes.")]
+
+
+async def test_a_longer_yes_is_left_to_the_transcript(policy, monkeypatch):
+    # Over answer_max_words the transcript itself reaches the LLM, so it is not added twice.
+    _replace_params(monkeypatch)
+    speaker(policy)
+    params = fake_params("open_published_site")
+    rule = ToolRule("open_published_site", "confirm", 0.0, 10.0, readback="Open {a}. Should I do that?")
+    await policy.handle(rule, Calls(), params)
+    assert policy.on_transcript("yes and then open it").decision == "confirmed"
+    await policy.settled()
+    assert [m["role"] for m in params.context.messages] == ["tool", "assistant"]
+
+
 async def test_too_long_to_read_aloud_is_refused(policy, monkeypatch):
     said = speaker(policy)
     inner = Calls()
