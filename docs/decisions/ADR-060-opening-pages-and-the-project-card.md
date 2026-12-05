@@ -49,3 +49,13 @@ After the Dec 4 evening Pi session, Quiel reported two problems. The Pi was then
 
 - `xdg-open` manual: https://portland.freedesktop.org/doc/xdg-open.html. That it can stay open while the browser runs is from how its generic fallback starts the handler, and has not been checked on this Pi; the Dec 4 log will show which path it was.
 - `rsync --itemize-changes` output format: https://download.samba.org/pub/rsync/rsync.1 (macOS ships rsync 2.6.9, checked on this Mac on Dec 5, 2026: `>f+++++++` for a new file).
+
+## The Pi log (run `20261205-000204-86966a`)
+
+With the Pi on again, `bench.pi_logs` copied the run. Every `open_published_site` there committed with `"opened": true` in under a second, so neither cause above was at work. The agent still said once "the browser didn't open. The result says it still needs your confirmation".
+
+A fake run that printed the model's context showed why. The tool message was rewritten correctly, but a short yes (up to `answer_max_words`) is dropped before the LLM, so the model saw its own read-back question with no answer, then the automatic note. The Dec 4 "it needed confirmation" after a failed publish (ADR-059) fits the same cause.
+
+Change, approved by Quiel ("Yes, make it"): `ToolPolicy._confirm` adds the short yes to the context as a user message right after the question, once the tool message is there, so the model reads question, yes, result. A longer yes already reaches the LLM as a transcript and is not added twice. Anthropic's adapter merges it with the note that follows into one user message.
+
+Also seen in that run, not changed: "Yes. And then open it after." during the publish's undo window made the model call `publish_site` again (a second hold that timed out) and never open the site.
