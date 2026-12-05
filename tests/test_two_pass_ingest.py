@@ -466,3 +466,33 @@ def test_export_table_writes_a_page_data_file_in_scope(data, monkeypatch):
     docs.index_documents()
     monkeypatch.setenv("ME3_DOC_SCOPE", "me4")
     assert "not in this agent" in ws.export_table("SELECT * FROM secret", "site/s.js")["error"]
+
+
+def test_export_table_writes_csv_and_a_workbook_with_one_sheet_per_table(data):
+    """Dec 5: "export the tables to Sheets" ended as JSON files and a placeholder command (ADR-062)."""
+    import csv
+
+    from openpyxl import load_workbook
+
+    from servers.tasks.workspace import server as ws
+
+    docs.list_tables()
+    out = ws.export_table("SELECT * FROM fleet_register_trucks", "site/trucks.csv")
+    assert out["rows"] == 120 and "use" not in out
+    with open(data / "workspace" / "site" / "trucks.csv", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.reader(f))
+    assert rows[0] == out["columns"] and len(rows) == 121
+    first = ws.export_table("SELECT * FROM fleet_register_trucks", "site/tables.xlsx", sheet="Trucks")
+    assert first["sheet"] == "Trucks"
+    ws.export_table("SELECT 'x' AS a, 2 AS b", "site/tables.xlsx", sheet="Small")
+    again = ws.export_table("SELECT '=1+1' AS a, 3 AS b", "site/tables.xlsx", sheet="Small")
+    assert "previous_version" in again
+    book = load_workbook(data / "workspace" / "site" / "tables.xlsx")
+    assert book.sheetnames == ["Trucks", "Small"]
+    trucks = book["Trucks"]
+    assert trucks.max_row == 121 and trucks.freeze_panes == "A2" and trucks.auto_filter.ref.startswith("A1:")
+    assert trucks["A1"].font.bold
+    small = book["Small"]
+    assert [c.value for c in small[2]] == ["'=1+1", 3]  # replaced, and text never runs as a formula
+    assert "error" in ws.export_table("SELECT 1", "site/t.xlsx", sheet="bad/name")
+    assert "error" in ws.export_table("SELECT 1", "site/t.txt")

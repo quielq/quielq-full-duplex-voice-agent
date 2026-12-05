@@ -61,6 +61,7 @@ ANGRY_DECISIONS = {"denied_guard", "denied_contained", "contained"}
 ASKING_DECISIONS = {"hold_needs_confirmation", "read_back"}
 STEP_LABELS = {
     "write_file": "Writing {path}",
+    "export_pdf": "Printing {path}",
     "edit_file": "Editing {path}",
     "read_file": "Reading {path}",
     "list_files": "Looking through files",
@@ -85,7 +86,7 @@ STEP_LABELS = {
 
 # The question card and the project card (ADR-051). The card reads the project folder itself, so
 # a project reopened in a later session shows its files too, not only its link (ADR-060).
-BUILD_TOOLS = {"write_file", "edit_file", "export_table"}
+BUILD_TOOLS = {"write_file", "edit_file", "export_table", "export_pdf"}
 PROJECT_TOOLS = BUILD_TOOLS | {"check_page", "open_in_browser", "publish_site"}
 # Opening a project shows its card at once: reading a file in it, or opening its page by name.
 LOOK_TOOLS = {"read_file"}
@@ -94,6 +95,9 @@ FILES_SHOWN = 6
 PROJECT_FILES_SCANNED = 500  # a folder this big is still one cheap listing
 TITLE_TAG = re.compile(r"<title>([^<]{1,120})</title>", re.I)
 MAIN_FIRST = (".html", ".js", ".json", ".css", ".py", ".md")
+# Files made to hand over (ADR-062): the card lists them in their own row, newest first.
+EXPORT_KINDS = (".pdf", ".csv", ".xlsx")
+EXPORTS_SHOWN = 4
 HOLD_ENDED = {"committed", "committed_mock", "commit_failed", "undone", "denied_user", "denied_timeout", "denied_no_answer",
               "dropped_unannounced", "superseded", "timeout", "tool_error"}  # fmt: skip
 # Only a link a real publish returned is shown, and only on GitHub Pages.
@@ -130,7 +134,10 @@ def project_summary(workspace: Path, folder: str) -> dict:
             if m := TITLE_TAG.search(index.read_text(errors="replace")[:20_000]):
                 title = " ".join(m.group(1).split())[:60]
     newest = max((t for _, t in files), default=0.0)
-    return {"title": title, "files": [n for n, _ in sorted(files, key=rank)[:FILES_SHOWN]],
+    exports = [n for n, _ in sorted(files, key=lambda f: -f[1]) if n.lower().endswith(EXPORT_KINDS)]
+    made = [f for f in files if not f[0].lower().endswith(EXPORT_KINDS)]
+    return {"title": title, "exports": exports[:EXPORTS_SHOWN],
+            "files": [n for n, _ in sorted(made, key=rank)[:FILES_SHOWN]],
             "count": len(files), "updated": time.strftime("%H:%M", time.localtime(newest)) if newest else ""}
 
 
@@ -338,7 +345,8 @@ class UiState:
             self._check_folder = project_folder(args.get("path", ""))
             self._project(self._check_folder)
         elif name == "open_in_browser":
-            self._project(project_folder(args.get("path", "")))
+            path = str(args.get("path") or "").strip("/")
+            self._project(project_folder(path) or self._on_disk(path))  # a file, or a project by name
         elif name in LOOK_TOOLS:
             self._project(self._on_disk(project_folder(args.get("path", ""))))
         elif name in OPEN_BY_NAME:
