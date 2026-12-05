@@ -87,6 +87,9 @@ STEP_LABELS = {
 # a project reopened in a later session shows its files too, not only its link (ADR-060).
 BUILD_TOOLS = {"write_file", "edit_file", "export_table"}
 PROJECT_TOOLS = BUILD_TOOLS | {"check_page", "open_in_browser", "publish_site"}
+# Opening a project shows its card at once: reading a file in it, or opening its page by name.
+LOOK_TOOLS = {"read_file"}
+OPEN_BY_NAME = {"open_published_site": "site", "open_served_page": "name"}
 FILES_SHOWN = 6
 PROJECT_FILES_SCANNED = 500  # a folder this big is still one cheap listing
 TITLE_TAG = re.compile(r"<title>([^<]{1,120})</title>", re.I)
@@ -298,13 +301,26 @@ class UiState:
         if not folder:
             return
         if not self.work or self.work["folder"] != folder:
-            self.work = {"folder": folder, "state": "building", "url": "", "where": "", "address": "", "seen": []}
+            self.work = {"folder": folder, "state": "ready", "url": self._published_url(folder), "where": "",
+                         "address": "", "seen": []}  # fmt: skip
         summary = project_summary(self._data_dir / "workspace", folder)
         if not summary["count"] and self.work["seen"]:  # not on this disk, as in the face's demo
             summary.update(files=self.work["seen"][-FILES_SHOWN:], count=len(self.work["seen"]))
         self.work.update(summary)
         if state:
             self.work["state"] = state
+
+    def _published_url(self, folder: str) -> str:
+        """The link this device last published the folder under, when its site has the same name."""
+        try:
+            sites = json.loads((self._data_dir / "published_sites.json").read_text())
+        except (OSError, ValueError):
+            return ""
+        url = PAGES_URL.fullmatch(str(sites.get(folder, ""))) if isinstance(sites, dict) else None
+        return url.group(0) if url else ""
+
+    def _on_disk(self, folder: str) -> str:
+        return folder if folder and (self._data_dir / "workspace" / folder).is_dir() else ""
 
     def _build(self, name: str, args: dict) -> None:
         """A tool that touches a project: the card follows that folder (ADR-051, ADR-060)."""
@@ -323,6 +339,10 @@ class UiState:
             self._project(self._check_folder)
         elif name == "open_in_browser":
             self._project(project_folder(args.get("path", "")))
+        elif name in LOOK_TOOLS:
+            self._project(self._on_disk(project_folder(args.get("path", ""))))
+        elif name in OPEN_BY_NAME:
+            self._project(self._on_disk(str(args.get(OPEN_BY_NAME[name]) or "")))
         elif name == "publish_site":
             self._project(str(args.get("folder") or "").strip("/").split("/")[0])
             if self.work:

@@ -363,6 +363,32 @@ def test_only_a_pages_link_from_a_real_publish_is_shown(ui):
     assert ui.work["url"] == ""
 
 
+def test_opening_a_project_shows_its_card_and_its_last_link(ui):
+    """Dec 5: "open the dashboard project" read its files first, with no card until the open."""
+    folder = ui._data_dir / "workspace" / "dash"
+    folder.mkdir(parents=True)
+    (folder / "index.html").write_text("<title>Dash</title>")
+    (ui._data_dir / "published_sites.json").write_text(
+        json.dumps({"dash": "https://quielq.github.io/me3-sites/dash/", "x": "https://evil.example/"}))
+    send(ui, "tool_call_start", name="read_file", args={"path": "dash/index.html"})
+    w = ui.work
+    assert (w["folder"], w["title"], w["state"], w["url"]) == ("dash", "Dash", "ready", "https://quielq.github.io/me3-sites/dash/")
+
+
+@pytest.mark.parametrize("name,args", [("open_published_site", {"site": "dash"}), ("open_served_page", {"name": "dash"})])
+def test_opening_by_name_shows_the_card(ui, name, args):
+    (ui._data_dir / "workspace" / "dash").mkdir(parents=True)
+    send(ui, "tool_call_start", name=name, args=args)
+    assert ui.work["folder"] == "dash"
+
+
+def test_reading_a_document_or_a_missing_folder_is_not_a_project(ui):
+    for path in ("me4/report.pdf", "nothere/index.html"):
+        send(ui, "tool_call_start", name="read_file", args={"path": path})
+    send(ui, "tool_call_start", name="open_published_site", args={"site": "nothere"})
+    assert ui.work is None
+
+
 def test_a_new_folder_starts_a_new_project(ui):
     _write(ui, "one/index.html")
     _write(ui, "two/sub/style.css")
