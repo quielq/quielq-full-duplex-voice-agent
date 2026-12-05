@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 560" font-family="Helvetica, Arial, sans-serif">
+  <title>ME4 documents: from the zip to a cited answer, Dec 5, 2026</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5a75"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #9aa8bd; stroke-width: 1.5; }
+      .data { fill: #f6f3fb; stroke: #6b4fa0; stroke-width: 1.5; }
+      .tool { fill: #fff7ef; stroke: #e8792b; stroke-width: 2; }
+      .cloud { fill: #ffffff; stroke: #1f8a8a; stroke-width: 1.5; }
+      .t { font-size: 15px; font-weight: 700; fill: #1b2a44; }
+      .s { font-size: 12px; fill: #4a5a75; }
+      .zl { font-size: 13px; font-weight: 700; letter-spacing: 1px; }
+      .ln { stroke: #4a5a75; stroke-width: 1.6; fill: none; marker-end: url(#a); }
+    </style>
+  </defs>
+
+  <rect x="10" y="10" width="1300" height="250" rx="14" fill="#eef2f7" stroke="#1b2a44" stroke-width="2"/>
+  <text class="zl" x="28" y="36" fill="#1b2a44">INGEST · servers/doc_index.py · ON THE MORNING, NO SPEND · ABOUT 13 S ON THE PI (ADR-052, ADR-058)</text>
+
+  <rect class="box" x="30" y="60" width="170" height="80" rx="8"/>
+  <text class="t" x="44" y="86">me4.zip</text>
+  <text class="s" x="44" y="106">6 fictional files</text>
+  <text class="s" x="44" y="124">data/me4_demo_source</text>
+
+  <rect class="box" x="225" y="60" width="200" height="80" rx="8"/>
+  <text class="t" x="239" y="86">Safe unzip</text>
+  <text class="s" x="239" y="106">no escaping paths, no hidden</text>
+  <text class="s" x="239" y="124">files, 4 GB limit; old to archive</text>
+
+  <rect class="box" x="450" y="60" width="220" height="80" rx="8"/>
+  <text class="t" x="464" y="86">LibreOffice recalc</text>
+  <text class="s" x="464" y="106">workbooks with formulas and no</text>
+  <text class="s" x="464" y="124">saved values; TODAY() = today</text>
+
+  <rect class="box" x="695" y="60" width="290" height="80" rx="8"/>
+  <text class="t" x="709" y="86">Parse, cheapest first, 3 processes</text>
+  <text class="s" x="709" y="106">pypdfium2, python-docx, python-pptx,</text>
+  <text class="s" x="709" y="124">openpyxl: each unit keeps its place</text>
+
+  <path class="ln" d="M200 100 H223"/>
+  <path class="ln" d="M425 100 H448"/>
+  <path class="ln" d="M670 100 H693"/>
+
+  <rect class="data" x="1010" y="60" width="280" height="56" rx="8"/>
+  <text class="t" x="1024" y="84">docs_index.db</text>
+  <text class="s" x="1024" y="103">FTS5 chunks: path, page, slide, sheet</text>
+  <rect class="data" x="1010" y="126" width="280" height="56" rx="8"/>
+  <text class="t" x="1024" y="150">doc_tables.db</text>
+  <text class="s" x="1024" y="169">every table as SQL, total rows dropped</text>
+  <rect class="data" x="1010" y="192" width="280" height="56" rx="8"/>
+  <text class="t" x="1024" y="216">vision queue</text>
+  <text class="s" x="1024" y="235">scans, picture slides: Haiku, capped</text>
+  <path class="ln" d="M985 90 H1008"/>
+  <path class="ln" d="M985 110 C 995 130, 995 150, 1008 154"/>
+  <path class="ln" d="M985 125 C 995 180, 995 215, 1008 220"/>
+
+  <rect x="10" y="280" width="1300" height="270" rx="14" fill="#fdf6ee" stroke="#e8792b" stroke-width="2"/>
+  <text class="zl" x="28" y="306" fill="#c95f17">ANSWER · THE ME4 AGENT PICKS THE SOURCE BY WHAT THE FACT IS ABOUT (ADR-055, ADR-056)</text>
+
+  <rect class="box" x="30" y="330" width="200" height="90" rx="8"/>
+  <text class="t" x="44" y="356">Spoken question</text>
+  <text class="s" x="44" y="376">Flux, with keyterms such as</text>
+  <text class="s" x="44" y="394">store and product names,</text>
+  <text class="s" x="44" y="410">or a typed chat line</text>
+
+  <rect class="tool" x="270" y="322" width="300" height="62" rx="8"/>
+  <text class="t" x="284" y="346">Counts, sums, top, how many</text>
+  <text class="s" x="284" y="366">list_tables, then one SELECT; LIMIT 5, ties</text>
+  <rect class="tool" x="270" y="394" width="300" height="62" rx="8"/>
+  <text class="t" x="284" y="418">Anything else in the documents</text>
+  <text class="s" x="284" y="438">local_search, then read_document on the hit</text>
+  <rect class="tool" x="270" y="466" width="300" height="62" rx="8"/>
+  <text class="t" x="284" y="490">The outside world</text>
+  <text class="s" x="284" y="510">search and fetch_content (Tavily)</text>
+  <path class="ln" d="M230 360 L268 352"/>
+  <path class="ln" d="M230 380 L268 424"/>
+  <path class="ln" d="M230 400 L268 494"/>
+
+  <rect class="cloud" x="610" y="360" width="250" height="110" rx="8"/>
+  <text class="t" x="624" y="386">Claude Haiku 5.5</text>
+  <text class="s" x="624" y="406">exact numbers from SQL,</text>
+  <text class="s" x="624" y="424">rule chains followed to the end,</text>
+  <text class="s" x="624" y="442">both meanings of an ambiguous</text>
+  <text class="s" x="624" y="458">question</text>
+  <path class="ln" d="M570 353 L608 390"/>
+  <path class="ln" d="M570 425 H608"/>
+  <path class="ln" d="M570 497 L608 455"/>
+
+  <rect class="box" x="900" y="340" width="390" height="150" rx="8"/>
+  <text class="t" x="914" y="366">Spoken answer with its source</text>
+  <text class="s" x="914" y="390">One short sentence, then where it came from:</text>
+  <text class="s" x="914" y="410">"per the Mighty Mart inventory, Categories sheet"</text>
+  <text class="s" x="914" y="434">Organisation facts only from the documents.</text>
+  <text class="s" x="914" y="452">Web facts name the site. No file paths.</text>
+  <text class="s" x="914" y="476">Demo set: 37 of 38 on the Mac (ADR-058)</text>
+  <path class="ln" d="M860 415 H898"/>
+</svg>

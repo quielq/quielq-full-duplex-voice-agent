@@ -94,7 +94,7 @@ harness/            the voice agent process
   ducking.py        duck-then-decide barge-in prototype (ADR-007, off by default)
   addressing.py     MicGate, level gate, ACTIVE and IDLE, stay_silent (ADR-016, off)
   filler.py         rotating waiting phrase (ADR-033)
-  preamble.py       drops a waiting phrase the model says before a tool call (ADR-041)
+  preamble.py       drops a waiting phrase before a tool call (ADR-041), and narration after a turn's first line (ADR-062)
   context_window.py keeps the LLM context to the last 20 user turns (ADR-047)
   screen_notes.py   taps on the face reach the model at the next turn (ADR-043)
   self_echo.py      SpokenTap and SelfEchoFilter: ignore the bot's own words on speakers (ADR-042)
@@ -344,7 +344,9 @@ How a zip of documents becomes something the agent can answer from (ADR-052 to A
 - **Workbooks with formulas but no saved values** are recalculated by LibreOffice headless at ingest (`servers/xlsx_recalc.py`, ADR-058), into a cache in `data/xlsx_recalc`; the original is never changed. On the Pi, `bash` and `serve` see the computed copy at the original's path (a read-only `bwrap` mount), so a served page reads the values too.
 - **Tables.** Every CSV, sheet, and Word or slide table also goes into `data/doc_tables.db`, without its total rows (ADR-058). `query_table` runs one read-only SELECT there, under an authorizer that allows only the agent's own tables, with a time, row, and character limit. A CSV over 1 MB streams in row by row, and only 2,000 of its rows are searchable.
 - **Vision.** Scanned pages and picture-only slides wait in the index's `vision` table. `vision.py` reads them with Haiku under the `anthropic_vision` cap, and a page the agent asks for goes first. Reads are cached by file hash, so a rebuild does not pay twice.
-- **The `me4` agent** is a research agent (`harness/agents.py`, `RESEARCH_TOOLS`): the scoped docs server, the knowledge server for web search, fetch, and weather, and the workspace file, open, and publish tools for building a page (ADR-056), plus `bash`, `serve`, and `open_served_page` in the sandbox when a page needs a server (ADR-057). `doc_scope()` in `servers/common.py` scopes both the docs and workspace servers. Prompt r7 (`RESEARCH_PROMPT_VERSION`) picks the source by what a fact is about: the organisation from the documents, public facts from the web. The typed box on the face (`POST /api/say`) starts the same turn as speech.
+- **The `me4` agent** is a research agent (`harness/agents.py`, `RESEARCH_TOOLS`): the scoped docs server, the knowledge server for web search, fetch, and weather, and the workspace file, open, and publish tools for building a page (ADR-056), plus `bash`, `serve`, and `open_served_page` in the sandbox when a page needs a server (ADR-057). `doc_scope()` in `servers/common.py` scopes both the docs and workspace servers. Prompt r10 (`RESEARCH_PROMPT_VERSION`) picks the source by what a fact is about: the organisation from the documents, public facts from the web. The typed box on the face (`POST /api/say`) starts the same turn as speech.
+- **Exports (ADR-062).** `export_table` writes `.js` and `.json` for a page and `.csv` or an `.xlsx` sheet for a person; `export_pdf` prints a page with headless Chromium and no network. `open_in_browser` opens a page, a PDF, or a project by folder name.
+- **Held tools and eager turns (ADR-062).** `ToolPolicy.context` is the bot's own `LLMContext`, so the result note, the read-back, and a short yes land in the conversation the model reads, never the provisional copy a Flux eager turn carries.
 - **Measuring it.** `bench/me4_eval.py` asks the gold questions and scores answer, citation, and time, and `bench/retrieval_bench.py` scores search alone. The method is in `docs/evals.md`.
 
 ### The voice servers (`servers/voice_speak/server.py`, `servers/voice_relay.py`)

@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 780" font-family="Helvetica, Arial, sans-serif">
+  <title>ME4 system: the me4 agent on a Raspberry Pi 5, its MCP servers, data, and cloud APIs, Dec 5, 2026</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5a75"/>
+    </marker>
+    <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e8792b"/>
+    </marker>
+    <style>
+      .zone { stroke-width: 2; }
+      .box { fill: #ffffff; stroke: #9aa8bd; stroke-width: 1.5; }
+      .new { fill: #f1f8ee; stroke: #3d8b37; stroke-width: 2; }
+      .mcp { fill: #fff7ef; stroke: #e8792b; stroke-width: 2; }
+      .cloud { fill: #ffffff; stroke: #1f8a8a; stroke-width: 1.5; }
+      .data { fill: #f6f3fb; stroke: #6b4fa0; stroke-width: 1.5; }
+      .t { font-size: 15px; font-weight: 700; fill: #1b2a44; }
+      .s { font-size: 12px; fill: #4a5a75; }
+      .zl { font-size: 13px; font-weight: 700; letter-spacing: 1px; }
+      .el { font-size: 11px; fill: #4a5a75; }
+      .ol { font-size: 11.5px; font-weight: 700; fill: #c95f17; }
+      .ln { stroke: #4a5a75; stroke-width: 1.6; fill: none; marker-end: url(#a); }
+      .bi { stroke: #e8792b; stroke-width: 2; stroke-dasharray: 6 4; fill: none; marker-end: url(#o); }
+    </style>
+  </defs>
+
+  <!-- Zones -->
+  <rect class="zone" x="10" y="10" width="930" height="760" rx="14" fill="#eef2f7" stroke="#1b2a44"/>
+  <text class="zl" x="28" y="36" fill="#1b2a44">RASPBERRY PI 5 · ONE HARNESS PROCESS + MCP SERVERS · 7-INCH TOUCH FACE</text>
+  <rect class="zone" x="960" y="10" width="350" height="760" rx="14" fill="#eaf5f5" stroke="#1f8a8a"/>
+  <text class="zl" x="978" y="36" fill="#1f8a8a">CLOUD APIs · EACH BEHIND A DAILY CAP</text>
+
+  <!-- Voice row -->
+  <rect class="box" x="30" y="56" width="120" height="60" rx="8"/>
+  <text class="t" x="42" y="81">USB mic</text>
+  <text class="s" x="42" y="100">16 kHz mono</text>
+  <rect class="box" x="170" y="56" width="140" height="60" rx="8"/>
+  <text class="t" x="182" y="81">WebRTC AEC</text>
+  <text class="s" x="182" y="100">speaker as reference</text>
+  <rect class="box" x="330" y="56" width="130" height="60" rx="8"/>
+  <text class="t" x="342" y="81">Silero VAD</text>
+  <text class="s" x="342" y="100">local</text>
+  <rect class="box" x="480" y="56" width="200" height="60" rx="8"/>
+  <text class="t" x="492" y="81">Flux STT + end of turn</text>
+  <text class="s" x="492" y="100">eager 0.5, me4 keyterms</text>
+  <rect class="box" x="700" y="56" width="220" height="60" rx="8"/>
+  <text class="t" x="712" y="81">Context window</text>
+  <text class="s" x="712" y="100">last 20 turns, llm_context log</text>
+  <path class="ln" d="M150 86 H168"/>
+  <path class="ln" d="M310 86 H328"/>
+  <path class="ln" d="M460 86 H478"/>
+  <path class="ln" d="M680 86 H698"/>
+
+  <!-- LLM row -->
+  <rect class="box" x="700" y="146" width="220" height="64" rx="8"/>
+  <text class="t" x="712" y="172">LLM: Claude Haiku 5.5</text>
+  <text class="s" x="712" y="192">me4 agent, prompt r10</text>
+  <path class="ln" d="M810 116 V144"/>
+
+  <rect class="new" x="480" y="146" width="200" height="64" rx="8"/>
+  <text class="t" x="492" y="172">Quiet-work filter</text>
+  <text class="s" x="492" y="192">first and last line of a job</text>
+  <path class="ln" d="M700 178 H682"/>
+
+  <rect class="box" x="300" y="146" width="160" height="64" rx="8"/>
+  <text class="t" x="312" y="172">Cartesia TTS</text>
+  <text class="s" x="312" y="192">word timestamps</text>
+  <path class="ln" d="M480 178 H462"/>
+
+  <rect class="box" x="30" y="146" width="250" height="64" rx="8"/>
+  <text class="t" x="42" y="172">Playback + USB speaker</text>
+  <text class="s" x="42" y="192">waiting phrase, flush on barge-in</text>
+  <path class="ln" d="M300 178 H282"/>
+
+  <!-- Policy -->
+  <rect class="new" x="560" y="250" width="360" height="86" rx="8"/>
+  <text class="t" x="574" y="276">Tool policy (harness/tool_policy.py)</text>
+  <text class="s" x="574" y="296">read-back from real arguments, one spoken yes,</text>
+  <text class="s" x="574" y="312">result note, writes to the real conversation (ADR-062)</text>
+  <text class="s" x="574" y="328">every provider call through the cost ledger</text>
+  <path class="ln" d="M810 210 V248"/>
+
+  <rect class="box" x="30" y="250" width="500" height="86" rx="8"/>
+  <text class="t" x="44" y="276">Robot face, 127.0.0.1:8770 (harness/ui.py)</text>
+  <text class="s" x="44" y="296">question card, project card with Exported row, chat tab</text>
+  <text class="s" x="44" y="312">(typed turn = spoken turn), agent picker, mute, devices</text>
+  <text class="s" x="44" y="328">reads the event log; taps go through the same policy</text>
+  <path class="ln" d="M558 293 H532"/>
+
+  <!-- MCP servers -->
+
+  <rect class="mcp" x="30" y="374" width="280" height="190" rx="8"/>
+  <text class="t" x="44" y="400">docs server</text>
+  <text class="s" x="44" y="420">scoped by ME3_DOC_SCOPE to me4</text>
+  <text class="s" x="44" y="442">local_search (BM25, SQLite FTS5)</text>
+  <text class="s" x="44" y="460">search_document, read_document</text>
+  <text class="s" x="44" y="478">list_documents</text>
+  <text class="s" x="44" y="496">list_tables, query_table</text>
+  <text class="s" x="44" y="514">(one read-only SELECT, ADR-053)</text>
+  <text class="s" x="44" y="536">vision queue for scanned pages</text>
+
+  <rect class="mcp" x="330" y="374" width="220" height="190" rx="8"/>
+  <text class="t" x="344" y="400">knowledge server</text>
+  <text class="s" x="344" y="420">the outside world</text>
+  <text class="s" x="344" y="442">search (Tavily, images)</text>
+  <text class="s" x="344" y="460">fetch_content</text>
+  <text class="s" x="344" y="478">get_weather</text>
+  <text class="s" x="344" y="504">documents win for facts</text>
+  <text class="s" x="344" y="520">about the organisation</text>
+
+  <rect class="mcp" x="570" y="374" width="350" height="190" rx="8"/>
+  <text class="t" x="584" y="400">workspace server</text>
+  <text class="s" x="584" y="420">files: list, read, write, edit, grep, check_page</text>
+  <text class="s" x="584" y="440">export_table: .js .json .csv .xlsx</text>
+  <text class="s" x="584" y="458">export_pdf: headless Chromium, no network</text>
+  <text class="s" x="584" y="478">bash, serve: command policy + bwrap sandbox</text>
+  <text class="s" x="584" y="498">open_in_browser: HTML, PDF, project by name</text>
+  <text class="s" x="584" y="518">open_served_page, publish_site,</text>
+  <text class="s" x="584" y="536">open_published_site (by name, never an address)</text>
+  <path class="bi" d="M740 336 V372"/>
+  <path class="bi" d="M640 336 V346 H440 V372"/>
+  <path class="bi" d="M600 336 V346 H170 V372"/>
+  <text class="ol" x="752" y="362">MCP tool calls, stdio</text>
+
+  <!-- Data -->
+  <text class="el" x="30" y="592" font-weight="700" fill="#6b4fa0">data/ on the Pi · never in git</text>
+  <rect class="data" x="30" y="602" width="280" height="150" rx="8"/>
+  <text class="t" x="44" y="628">Documents and indexes</text>
+  <text class="s" x="44" y="648">documents/me4: 6 demo files</text>
+  <text class="s" x="44" y="666">docs_index.db: chunks with page,</text>
+  <text class="s" x="44" y="682">slide, or sheet</text>
+  <text class="s" x="44" y="700">doc_tables.db: every table as SQL</text>
+  <text class="s" x="44" y="718">xlsx_recalc: LibreOffice-computed</text>
+  <text class="s" x="44" y="734">workbooks (ADR-058)</text>
+  <path class="ln" d="M290 564 V600"/>
+
+  <rect class="data" x="330" y="602" width="220" height="150" rx="8"/>
+  <text class="t" x="344" y="628">Event log + ledger</text>
+  <text class="s" x="344" y="648">logs/events-*.jsonl</text>
+  <text class="s" x="344" y="666">cost_ledger.jsonl</text>
+  <text class="s" x="344" y="684">bench.run_report reads both</text>
+  <text class="s" x="344" y="702">bench.pi_logs copies them</text>
+  <text class="s" x="344" y="718">to the Mac</text>
+
+  <rect class="data" x="570" y="602" width="350" height="150" rx="8"/>
+  <text class="t" x="584" y="628">Workspace</text>
+  <text class="s" x="584" y="648">workspace/&lt;project&gt;/index.html, app.js,</text>
+  <text class="s" x="584" y="666">data.js, notes.md, exports (.pdf .csv .xlsx)</text>
+  <text class="s" x="584" y="684">.versions keeps every replaced file</text>
+  <text class="s" x="584" y="702">published_sites.json: site to link</text>
+  <text class="s" x="584" y="720">documents are read-only to commands</text>
+  <path class="ln" d="M745 564 V600"/>
+
+  <!-- Cloud -->
+  <rect class="cloud" x="980" y="56" width="310" height="60" rx="8"/>
+  <text class="t" x="994" y="81">Deepgram Flux</text>
+  <text class="s" x="994" y="100">streaming speech to text</text>
+  <rect class="cloud" x="980" y="146" width="310" height="64" rx="8"/>
+  <text class="t" x="994" y="172">Anthropic: Haiku 5.5</text>
+  <text class="s" x="994" y="192">answers, tool calls; vision for scans</text>
+  <rect class="cloud" x="980" y="236" width="310" height="60" rx="8"/>
+  <text class="t" x="994" y="261">Cartesia Sonic</text>
+  <text class="s" x="994" y="280">streaming speech, Skylar voice</text>
+  <rect class="cloud" x="980" y="420" width="310" height="60" rx="8"/>
+  <text class="t" x="994" y="445">Tavily</text>
+  <text class="s" x="994" y="464">web and image search</text>
+  <rect class="cloud" x="980" y="500" width="310" height="60" rx="8"/>
+  <text class="t" x="994" y="525">GitHub Pages</text>
+  <text class="s" x="994" y="544">quielq/me3-sites, after a spoken yes</text>
+
+  <path class="ln" d="M580 56 V48 H950 V86 H978"/>
+  <path class="ln" d="M920 178 H978"/>
+  <path class="ln" d="M380 146 V131 H950 V266 H978"/>
+  <path class="ln" d="M500 564 V580 H950 V450 H978"/>
+  <path class="ln" d="M920 530 H978"/>
+
+  <!-- Legend -->
+  <rect class="new" x="980" y="620" width="16" height="12" rx="2"/>
+  <text class="s" x="1004" y="631">new or changed for ME4</text>
+  <rect class="mcp" x="980" y="642" width="16" height="12" rx="2"/>
+  <text class="s" x="1004" y="653">MCP server (our code)</text>
+  <rect class="data" x="980" y="664" width="16" height="12" rx="2"/>
+  <text class="s" x="1004" y="675">data on the device</text>
+  <rect class="cloud" x="980" y="686" width="16" height="12" rx="2"/>
+  <text class="s" x="1004" y="697">cloud API</text>
+  <text class="s" x="980" y="728">Local only: AEC, VAD, audio I/O,</text>
+  <text class="s" x="980" y="744">indexing, SQL, Chromium, sandbox.</text>
+</svg>

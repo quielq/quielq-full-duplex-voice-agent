@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 520" font-family="Helvetica, Arial, sans-serif">
+  <title>ME4 build and ship: a page from the documents, checked, exported, opened, and published, Dec 5, 2026</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5a75"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #9aa8bd; stroke-width: 1.5; }
+      .auto { fill: #f1f8ee; stroke: #3d8b37; stroke-width: 2; }
+      .ask { fill: #fff7ef; stroke: #e8792b; stroke-width: 2; }
+      .t { font-size: 15px; font-weight: 700; fill: #1b2a44; }
+      .s { font-size: 12px; fill: #4a5a75; }
+      .zl { font-size: 13px; font-weight: 700; letter-spacing: 1px; }
+      .ln { stroke: #4a5a75; stroke-width: 1.6; fill: none; marker-end: url(#a); }
+    </style>
+  </defs>
+
+  <rect x="10" y="10" width="1300" height="230" rx="14" fill="#eef2f7" stroke="#1b2a44" stroke-width="2"/>
+  <text class="zl" x="28" y="36" fill="#1b2a44">BUILD · ONE SPOKEN LINE AT THE START, ONE AT THE END · NO QUESTIONS (ADR-056, ADR-059, ADR-061, ADR-062)</text>
+
+  <rect class="box" x="30" y="60" width="190" height="100" rx="8"/>
+  <text class="t" x="44" y="86">"Build a dashboard</text>
+  <text class="t" x="44" y="104">from the inventory"</text>
+  <text class="s" x="44" y="128">first line said at once,</text>
+  <text class="s" x="44" y="146">later narration held</text>
+
+  <rect class="auto" x="245" y="60" width="210" height="100" rx="8"/>
+  <text class="t" x="259" y="86">export_table</text>
+  <text class="s" x="259" y="106">one SELECT into data.js,</text>
+  <text class="s" x="259" y="124">up to 50,000 rows; the model</text>
+  <text class="s" x="259" y="142">never types a figure</text>
+
+  <rect class="auto" x="480" y="60" width="230" height="100" rx="8"/>
+  <text class="t" x="494" y="86">write_file, edit_file</text>
+  <text class="s" x="494" y="106">index.html, app.js (charts,</text>
+  <text class="s" x="494" y="124">filters), notes.md with sources;</text>
+  <text class="s" x="494" y="142">old versions kept in .versions</text>
+
+  <rect class="auto" x="735" y="60" width="230" height="100" rx="8"/>
+  <text class="t" x="749" y="86">check_page</text>
+  <text class="s" x="749" y="106">open tags, missing files, alt</text>
+  <text class="s" x="749" y="124">text, outside scripts, fixed</text>
+  <text class="s" x="749" y="142">addresses; fix, then check again</text>
+
+  <rect class="box" x="990" y="60" width="300" height="100" rx="8"/>
+  <text class="t" x="1004" y="86">"I added two charts.</text>
+  <text class="t" x="1004" y="104">The check passed."</text>
+  <text class="s" x="1004" y="128">project card: Building, then</text>
+  <text class="s" x="1004" y="146">Checked, with its files</text>
+
+  <path class="ln" d="M220 110 H243"/>
+  <path class="ln" d="M455 110 H478"/>
+  <path class="ln" d="M710 110 H733"/>
+  <path class="ln" d="M965 110 H988"/>
+  <path class="ln" d="M850 160 C 850 200, 600 200, 600 162"/>
+  <text class="s" x="640" y="214">problems listed: fix and check again</text>
+
+  <rect x="10" y="260" width="1300" height="250" rx="14" fill="#fdf6ee" stroke="#e8792b" stroke-width="2"/>
+  <text class="zl" x="28" y="286" fill="#c95f17">SHIP · WHEN THE USER ASKS · THE DEVICE ASKS ITS OWN ONE QUESTION FROM THE REAL ARGUMENTS</text>
+
+  <rect class="auto" x="30" y="310" width="290" height="88" rx="8"/>
+  <text class="t" x="44" y="336">export_pdf (no question)</text>
+  <text class="s" x="44" y="356">headless Chromium prints the page,</text>
+  <text class="s" x="44" y="374">charts included, landscape for wide</text>
+  <text class="s" x="44" y="390">pages; no network</text>
+
+  <rect class="auto" x="30" y="408" width="290" height="88" rx="8"/>
+  <text class="t" x="44" y="434">export_table .csv or .xlsx</text>
+  <text class="s" x="44" y="454">a sheet per table, filters, frozen</text>
+  <text class="s" x="44" y="472">header; formula-like text quoted;</text>
+  <text class="s" x="44" y="488">Excel and Google Sheets open it</text>
+
+  <rect class="ask" x="350" y="310" width="290" height="88" rx="8"/>
+  <text class="t" x="364" y="336">open_in_browser</text>
+  <text class="s" x="364" y="356">"Open mighty-mart-dashboard in your</text>
+  <text class="s" x="364" y="374">browser. Should I do that?" Yes, and</text>
+  <text class="s" x="364" y="390">it opens; a PDF opens the same way</text>
+
+  <rect class="ask" x="350" y="408" width="290" height="88" rx="8"/>
+  <text class="t" x="364" y="434">serve + open_served_page</text>
+  <text class="s" x="364" y="454">over about 500 rows: one server file,</text>
+  <text class="s" x="364" y="472">bwrap sandbox, 127.0.0.1 and the</text>
+  <text class="s" x="364" y="488">port the server gives it</text>
+
+  <rect class="ask" x="670" y="310" width="300" height="186" rx="8"/>
+  <text class="t" x="684" y="336">publish_site</text>
+  <text class="s" x="684" y="358">read-back names the folder, the site,</text>
+  <text class="s" x="684" y="376">and that anyone can see it</text>
+  <text class="s" x="684" y="400">one yes: "Okay, publishing now. It</text>
+  <text class="s" x="684" y="418">takes about twenty seconds."</text>
+  <text class="s" x="684" y="442">the server calls the GitHub API itself,</text>
+  <text class="s" x="684" y="460">one repo from .env, web files plus</text>
+  <text class="s" x="684" y="478">.pdf .csv .xlsx; never git in bash</text>
+
+  <rect class="box" x="1000" y="310" width="290" height="186" rx="8"/>
+  <text class="t" x="1014" y="336">Result note to the model</text>
+  <text class="s" x="1014" y="358">"has now run and succeeded",</text>
+  <text class="s" x="1014" y="376">with the link or file; written to</text>
+  <text class="s" x="1014" y="394">the real conversation, never the</text>
+  <text class="s" x="1014" y="412">eager copy (ADR-062)</text>
+  <text class="s" x="1014" y="440">"It's live at quielq.github.io/</text>
+  <text class="s" x="1014" y="458">me3-sites/mighty-mart-dashboard"</text>
+  <text class="s" x="1014" y="482">card: Live at, with the link</text>
+
+  <path class="ln" d="M970 403 H998"/>
+  <path class="ln" d="M495 310 V298 H1145 V308"/>
+
+  <rect class="auto" x="1010" y="192" width="16" height="12" rx="2"/>
+  <text class="s" x="1034" y="203">runs at once</text>
+  <rect class="ask" x="1130" y="192" width="16" height="12" rx="2"/>
+  <text class="s" x="1154" y="203">one spoken yes</text>
+</svg>
