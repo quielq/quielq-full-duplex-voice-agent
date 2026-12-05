@@ -27,6 +27,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from html.parser import HTMLParser
@@ -822,12 +823,14 @@ def _print_pdf(page: Path, out: Path, orientation: str) -> str | None:
     browser = _pdf_browser()
     if not browser:
         return "this machine has no Chromium or Chrome to print with"
-    tmp = workspace_dir() / ".tmp"
-    tmp.mkdir(exist_ok=True)
+    # A short private folder for the profile and TMPDIR: Chromium puts a Unix socket in TMPDIR, and
+    # a socket path over 108 characters stops it at once ("Socket path too long"). The workspace's
+    # own .tmp is about 95 on the Pi, so a longer data folder would break printing.
+    tmp = Path(tempfile.mkdtemp(prefix="me3pdf-", dir="/tmp" if os.path.isdir("/tmp") else None))
     stamp = uuid.uuid4().hex[:8]
     copy = page.parent / f".print-{stamp}.html"
-    profile = tmp / f"pdf-profile-{stamp}"
-    partial = tmp / f"pdf-{stamp}.pdf"
+    profile = tmp / "profile"
+    partial = tmp / "out.pdf"
     style = f"<style>@page {{ size: {PDF_PAGE[orientation]}; margin: 12mm; }}</style>"
     html = page.read_text(errors="replace")
     head = re.search(r"<head[^>]*>", html, re.I)
@@ -846,12 +849,13 @@ def _print_pdf(page: Path, out: Path, orientation: str) -> str | None:
         return "the browser could not start to print"
     finally:
         copy.unlink(missing_ok=True)
-        shutil.rmtree(profile, ignore_errors=True)
-    if not partial.is_file() or partial.stat().st_size == 0:
-        partial.unlink(missing_ok=True)
-        return "the browser printed nothing"
-    partial.replace(out)
-    return None
+    try:
+        if not partial.is_file() or partial.stat().st_size == 0:
+            return "the browser printed nothing"
+        shutil.copyfile(partial, out)  # /tmp may be another file system
+        return None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _pdf_pages(path: Path) -> int | None:
