@@ -44,6 +44,7 @@ from pipecat.services.stt_service import STTService
 from pipecat.services.tts_service import TTSService
 
 from harness.phrase_cache import load_phrase
+from harness.recovery import harmless
 
 # The host each stage's provider connects to. Relay stages probe the provider their voice
 # server talks to, which runs on this machine and shares its network.
@@ -177,7 +178,7 @@ class NetworkWatch(BaseObserver):
         self.on_restored: list[Callable[[], Awaitable[None]]] = []
 
     async def on_push_frame(self, data: FramePushed):
-        if isinstance(data.frame, ErrorFrame) and data.first_push:
+        if isinstance(data.frame, ErrorFrame) and data.first_push and not harmless(data.frame.error):
             stage = stage_of(data.source)
             if stage:
                 await self.check(stage, data.frame.error)

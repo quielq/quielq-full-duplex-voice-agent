@@ -364,12 +364,14 @@ def test_open_in_browser_gets_one_file_and_no_secrets(data, monkeypatch):
 
 @pytest.mark.parametrize(("path", "error"), [
     ("note.txt", "only HTML"), ("run.command", "only HTML"), ("missing.html", "no file"), ("../secret.html", "outside"),
+    ("data.xlsx", "only HTML"),
 ])  # fmt: skip
 def test_open_in_browser_refuses_all_but_workspace_html(data, monkeypatch, path, error):
     monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
     monkeypatch.setattr(workspace.subprocess, "Popen", lambda *a, **k: pytest.fail("the opener ran"))
     workspace.write_file("note.txt", "hi")
     workspace.write_file("run.command", "hi")
+    workspace.write_file("data.xlsx", "hi")
     assert error in workspace.open_in_browser(path)["error"]
 
 
@@ -757,3 +759,90 @@ class FakeOpener:
         if self.code is None:
             raise subprocess.TimeoutExpired("opener", timeout)
         return self.code
+
+
+# export_pdf, and PDFs on screen (ADR-062)
+
+def test_a_pdf_opens_and_on_linux_in_the_browser_not_the_desktop_default(data, monkeypatch):
+    monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    seen = {}
+    monkeypatch.setattr(workspace.subprocess, "Popen", FakeOpener(seen))
+    workspace.write_file("site/report.pdf", "%PDF-1.4")
+    monkeypatch.setattr(workspace.sys, "platform", "linux")
+    monkeypatch.setattr(workspace, "_pdf_browser", lambda: "/usr/bin/chromium")
+    assert workspace.open_in_browser("site/report.pdf") == {"opened": "report.pdf"}
+    assert seen["argv"][0] == "/usr/bin/chromium" and seen["argv"][1].endswith("/site/report.pdf")
+
+
+def test_export_pdf_is_a_mock_until_switched_on_and_refuses_other_files(data, monkeypatch):
+    monkeypatch.setattr(workspace.subprocess, "run", lambda *a, **k: pytest.fail("the browser ran"))
+    workspace.write_file("site/index.html", "<h1>hi</h1>")
+    assert workspace.export_pdf("site/index.html", "site/page.pdf")["ran"] is False
+    monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    assert "HTML pages only" in workspace.export_pdf("site/notes.md", "site/page.pdf")["error"]
+    assert "end in .pdf" in workspace.export_pdf("site/index.html", "site/page.html")["error"]
+    assert "outside" in workspace.export_pdf("site/index.html", "../page.pdf")["error"]
+    assert "no file" in workspace.export_pdf("site/missing.html", "site/page.pdf")["error"]
+
+
+def test_export_pdf_prints_with_no_network_and_cleans_up(data, monkeypatch):
+    monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "hidden")
+    monkeypatch.setattr(workspace, "_pdf_browser", lambda: "/usr/bin/chromium")
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen.update(argv=argv, env=kw["env"])
+        copy = Path(argv[-1].removeprefix("file://"))
+        seen["copy"] = copy.read_text()
+        out = next(a for a in argv if a.startswith("--print-to-pdf=")).split("=", 1)[1]
+        Path(out).write_bytes(b"%PDF-1.4 fake")
+
+    monkeypatch.setattr(workspace.subprocess, "run", fake_run)
+    workspace.write_file("site/index.html", "<html><head><title>t</title></head><body>hi</body></html>")
+    out = workspace.export_pdf("site/index.html", "site/page.pdf", orientation="landscape")
+    assert out["path"] == "site/page.pdf" and out["bytes"] == 13
+    assert "--host-resolver-rules=MAP * ~NOTFOUND" in seen["argv"] and "--proxy-server=127.0.0.1:9" in seen["argv"]
+    assert "A4 landscape" in seen["copy"] and seen["copy"].index("@page") < seen["copy"].index("<title>")
+    assert "hidden" not in seen["env"].values()
+    site = common.workspace_dir() / "site"
+    assert sorted(p.name for p in site.iterdir()) == ["index.html", "page.pdf"]  # the print copy is gone
+    assert not list((common.workspace_dir() / ".tmp").glob("pdf-*"))
+    assert "previous_version" in workspace.export_pdf("site/index.html", "site/page.pdf")
+
+
+def test_export_pdf_without_a_browser_says_so(data, monkeypatch):
+    monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    monkeypatch.setattr(workspace, "_pdf_browser", lambda: None)
+    workspace.write_file("site/index.html", "<h1>hi</h1>")
+    assert "no Chromium" in workspace.export_pdf("site/index.html", "site/page.pdf")["error"]
+    assert not (common.workspace_dir() / "site" / "page.pdf").exists()
+
+
+@pytest.mark.skipif(workspace._pdf_browser() is None, reason="no Chrome or Chromium on this machine")
+def test_export_pdf_really_prints_what_the_script_draws(data, monkeypatch):
+    monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    workspace.write_file("site/draw.js", "document.getElementById('c').textContent = 'drawn by the script';")
+    workspace.write_file("site/index.html", '<html><head><title>t</title></head><body><h1>Report</h1>'
+                         '<p id="c"></p><script src="draw.js"></script></body></html>')
+    out = workspace.export_pdf("site/index.html", "site/report.pdf", orientation="landscape")
+    assert out["pages"] == 1, out
+    import pypdfium2
+
+    page = pypdfium2.PdfDocument(str(common.workspace_dir() / "site" / "report.pdf"))[0]
+    assert page.get_size()[0] > page.get_size()[1]
+    assert "drawn by the script" in page.get_textpage().get_text_range()
+
+
+def test_a_project_opens_by_its_folder_name_and_a_wrong_name_lists_them(data, monkeypatch):
+    """Dec 5: "open the dashboard again" ran serve_status and list_files first (ADR-062)."""
+    monkeypatch.setenv("ME3_WORKSPACE_LIVE", "1")
+    seen = {}
+    monkeypatch.setattr(workspace.subprocess, "Popen", FakeOpener(seen))
+    workspace.write_file("seven-eleven-dashboard/index.html", "<h1>hi</h1>")
+    workspace.write_file("notes-only/notes.md", "x")
+    assert workspace.open_in_browser("seven-eleven-dashboard") == {"opened": "index.html"}
+    assert seen["argv"][1].endswith("/seven-eleven-dashboard/index.html")
+    wrong = workspace.open_in_browser("seven-eleven")
+    assert "no project named" in wrong["error"] and wrong["projects"] == ["seven-eleven-dashboard"]
+    assert "no index.html" in workspace.open_in_browser("notes-only")["error"]

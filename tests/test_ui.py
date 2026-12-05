@@ -335,6 +335,22 @@ def test_a_project_reopened_later_shows_its_files_not_only_its_link(ui):
     assert ".versions/old.js" not in w["files"] and w["updated"]
 
 
+def test_exported_files_get_their_own_row_on_the_card(ui):
+    """A PDF or a sheet is made to hand over, so the card names it apart from the page's files (ADR-062)."""
+    folder = ui._data_dir / "workspace" / "mart"
+    folder.mkdir(parents=True)
+    for name in ("index.html", "app.js", "inventory.csv", "tables.xlsx"):
+        (folder / name).write_text("x")
+    send(ui, "tool_call_start", name="export_pdf", args={"page": "mart/index.html", "path": "mart/dashboard.pdf"})
+    (folder / "dashboard.pdf").write_text("%PDF")
+    send(ui, "tool_call_start", name="read_file", args={"path": "mart/app.js"})
+    w = ui.work
+    assert w["folder"] == "mart" and w["exports"][0] == "dashboard.pdf"
+    assert set(w["exports"]) == {"dashboard.pdf", "inventory.csv", "tables.xlsx"}
+    assert w["files"] == ["index.html", "app.js"] and w["count"] == 5
+    assert 'id="work-exports"' in PAGE.read_text()
+
+
 def test_the_card_moves_through_check_open_serve_and_a_mock_publish(ui):
     (ui._data_dir / "workspace" / "shop").mkdir(parents=True)
     send(ui, "tool_call_start", name="export_table", args={"sql": "SELECT 1", "path": "shop/data.js"})

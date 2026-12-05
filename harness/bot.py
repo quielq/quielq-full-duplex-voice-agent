@@ -125,7 +125,9 @@ def switched_off() -> list[str]:
 # v5 (Dec 3, 2026): check a built page with check_page instead of reading it back (ADR-056).
 # v6 (Dec 5, 2026): no offer to open or publish after a build, and trust the note that a held
 #     tool ran over an earlier needs_confirmation (ADR-061).
-PROMPT_VERSION = "v6"
+# v7 (Dec 5, 2026): open a project by its folder name, and export a page to PDF or tables to a
+#     spreadsheet (ADR-062).
+PROMPT_VERSION = "v7"
 
 
 def system_prompt(owner: Owner) -> str:
@@ -182,7 +184,7 @@ To change something you built, read the file first, then use edit_file on the pa
 </building>
 
 <publishing>
-To show a page on this device, call open_in_browser. To put a site on the web, call publish_site with its folder and a short name, never bash or git. The device asks the user first, so call the tool in the reply that the user asks in, and never ask in words. An automatic note that says a tool has run is its latest status: trust it over any earlier needs_confirmation. When the result has a link, say it once. To show the published site, call open_published_site with the same short name. If it is still building, say so and offer to try again.
+To show a page on this device, call open_in_browser, with a project's folder name to open its index.html. To export, call export_pdf on a page for a PDF, and export_table for a .csv file or an .xlsx workbook with a sheet per table, which Excel and Google Sheets open; say each file's name when done, and never run a placeholder command. To put a site on the web, call publish_site with its folder and a short name, never bash or git. The device asks the user first, so call the tool in the reply that the user asks in, and never ask in words. An automatic note that says a tool has run is its latest status: trust it over any earlier needs_confirmation. When the result has a link, say it once. To show the published site, call open_published_site with the same short name. If it is still building, say so and offer to try again.
 </publishing>"""
 
 
@@ -439,6 +441,7 @@ async def run_bot(
         if addressing:
             tools.standard_tools.append(addressing.tool(on_silent))
         context = LLMContext(tools=tools)
+        policy.context = context  # never the provisional copy an eager turn runs on (ADR-062)
         forced = cfg.profile["turn"]["stop"] == "flux_forced"
         force_end = ForcedEndTurn(log.emit) if forced else None
         user_params = LLMUserAggregatorParams(user_turn_strategies=_turn_strategies(cfg, force_end))
@@ -540,7 +543,7 @@ async def run_bot(
         screen_notes = ScreenNotes()
         window = ContextWindow(cfg.profile.get("context", {}).get("keep_turns", 0), on_event=log.emit)
         pipeline = Pipeline(
-            [*front, screen_notes, aggregators.user(), window, llm, PreambleFilter(log.emit), tts, *tap_procs, *back, aggregators.assistant()]
+            [*front, screen_notes, aggregators.user(), window, llm, PreambleFilter(log.emit, turn_id=lambda: log.turn_id), tts, *tap_procs, *back, aggregators.assistant()]
         )
         worker = PipelineWorker(
             pipeline,

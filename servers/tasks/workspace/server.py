@@ -2,7 +2,8 @@
 
 Files are real and stay inside $ME3_DATA_DIR/workspace; reads may also use the documents folder.
 ``bash``, ``serve``, and ``open_in_browser`` are mocks unless ME3_WORKSPACE_LIVE=1, and
-``send_file`` is always a mock. ``open_in_browser`` leaves the sandbox (ADR-026): it runs no
+``send_file`` is always a mock. ``export_pdf`` prints a page with headless Chromium and no network,
+and is a mock unless ME3_WORKSPACE_LIVE=1 (ADR-062). ``open_in_browser`` leaves the sandbox (ADR-026): it runs no
 command text, only the system opener on one HTML file. ``publish_site`` is the other way out
 (ADR-049): the server itself, never a command, sends one folder's web files to one GitHub Pages
 repo, and it is a mock unless ME3_TOOL_STAGES=pages=github. ``open_published_site`` opens a site
@@ -55,13 +56,14 @@ MAX_SCAN_BYTES = 2_000_000
 MAX_SEND_BYTES = 10_000_000
 ENV_ALLOWED = ("LANG", "LC_ALL", "TERM")
 BROWSER_FILES = (".html", ".htm")
+OPEN_FILES = (*BROWSER_FILES, ".pdf")   # open_in_browser may also show a PDF export_pdf made (ADR-062)
 BROWSER_ENV = ("HOME", "USER", "LANG", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
 # The opener counts as done unless it fails within this time. xdg-open can stay open for as long
 # as the browser it started, so waiting for it to exit reported a page that was open as a failure.
 OPENER_WAIT_S = 2.0
 # publish_site (ADR-049): web files only, small sites only, one repo named in .env.
 PAGES_FILES = frozenset(".html .htm .css .js .mjs .json .txt .xml .svg .png .jpg .jpeg .gif .webp .ico "
-                        ".woff .woff2 .ttf .otf .webmanifest .map".split())  # fmt: skip
+                        ".woff .woff2 .ttf .otf .webmanifest .map .pdf .csv .xlsx".split())  # fmt: skip
 PAGES_MAX_FILE_BYTES = 10_000_000
 PAGES_MAX_SITE_BYTES = 25_000_000
 PAGES_MAX_FILES = 200
@@ -254,6 +256,59 @@ def write_file(
 EXPORT_MAX_ROWS = 50_000
 EXPORT_MAX_BYTES = 20_000_000
 JS_NAME = r"^[A-Za-z_$][A-Za-z0-9_$]*$"
+EXPORT_FILES = (".js", ".json", ".csv", ".xlsx")
+SHEET_NAME = r"^[A-Za-z0-9 _.()-]{1,31}$"   # Excel's limit is 31 characters, and no []:*?/\\
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")  # a cell a spreadsheet would run as a formula
+
+
+def _cell(value):
+    """A value as a spreadsheet cell. Text that a spreadsheet would read as a formula gets a quote
+    in front, since document text must never run as one (OWASP, CSV injection)."""
+    if isinstance(value, str) and value.startswith(FORMULA_START):
+        return "'" + value
+    return value
+
+
+def _write_csv(target: Path, columns: list[str], rows: list) -> None:
+    import csv
+
+    with open(target, "w", newline="", encoding="utf-8-sig") as f:  # the BOM makes Excel read UTF-8
+        writer = csv.writer(f)
+        writer.writerow(columns)
+        writer.writerows([_cell(v) for v in row] for row in rows)
+
+
+def _write_sheet(target: Path, sheet: str, columns: list[str], rows: list) -> None:
+    """One sheet in an .xlsx workbook, replacing a sheet of that name and keeping the others: a bold
+    header row that stays in view, a filter on every column, and widths that fit the values."""
+    from openpyxl import Workbook, load_workbook
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+
+    if target.is_file():
+        book = load_workbook(target)
+        if sheet in book.sheetnames:
+            index = book.sheetnames.index(sheet)
+            del book[sheet]
+            ws = book.create_sheet(sheet, index)
+        else:
+            ws = book.create_sheet(sheet)
+    else:
+        book = Workbook()
+        ws = book.active
+        ws.title = sheet
+    ws.append(columns)
+    for row in rows:
+        ws.append([_cell(v) for v in row])
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+    ws.freeze_panes = "A2"
+    if columns:
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{len(rows) + 1}"
+    for i, name in enumerate(columns, start=1):
+        widest = max([len(str(name))] + [len(str(r[i - 1])) for r in rows[:500] if r[i - 1] is not None])
+        ws.column_dimensions[get_column_letter(i)].width = min(60, widest + 2)
+    book.save(target)
 
 
 @mcp.tool(
@@ -261,20 +316,26 @@ JS_NAME = r"^[A-Za-z_$][A-Za-z0-9_$]*$"
 )
 def export_table(
     sql: Annotated[str, Field(min_length=1, max_length=4000, description="One SQLite SELECT over tables from list_tables")],
-    path: Annotated[str, Field(min_length=1, description="File in the workspace, ending .json or .js")],
+    path: Annotated[str, Field(min_length=1, description="File in the workspace, ending .js, .json, .csv, or .xlsx")],
     variable: Annotated[str, Field(pattern=JS_NAME, description="For a .js file, the name the page reads")] = "DATA",
+    sheet: Annotated[str, Field(pattern=SHEET_NAME, description="For an .xlsx file, the sheet to write")] = "Data",
 ) -> dict:
-    """Write the rows of one SELECT over the document tables into a workspace data file for a page,
-    without typing them: a .js file sets the variable to a list of row objects, a .json file holds
-    the list. Up to 50,000 rows. Returns the row count, the columns, and the sources to cite."""
+    """Write the rows of one SELECT over the document tables into a workspace file, without typing
+    them: a .js file sets the variable to a list of row objects for a page, a .json file holds the
+    list, a .csv file is a spreadsheet, and an .xlsx file gets one sheet with a filter on every
+    column (call once per table with a different sheet to put several tables in one workbook).
+    Excel, Numbers, and Google Sheets open .csv and .xlsx. Up to 50,000 rows. Returns the row
+    count, the columns, and the sources to cite."""
     from servers import doc_tables
 
     try:
         target = inside(path, [workspace_dir()])
     except OutsideRoots as e:
         return {"error": str(e)}
-    if target.suffix not in (".js", ".json"):
-        return {"error": "export to a .js or .json file"}
+    if target.suffix.lower() not in EXPORT_FILES:
+        return {"error": "export to a .js, .json, .csv, or .xlsx file"}
+    if target.suffix.lower() == ".xlsx" and not re.fullmatch(SHEET_NAME, sheet):
+        return {"error": "a sheet name has up to 31 letters, digits, spaces, and . _ ( ) -"}
     roots = [str(r.resolve()) for r in _documents()]
 
     def in_scope(p: str) -> bool:  # the same scope as query_table (ADR-056)
@@ -285,19 +346,36 @@ def export_table(
     except doc_tables.QueryRefused as e:
         return {"error": str(e)}
     records = [dict(zip(out["columns"], row)) for row in out["rows"]]
-    body = json.dumps(records, ensure_ascii=False, default=str)
-    if target.suffix == ".js":
-        sources = "; ".join(f"{Path(s['path']).name} {s['loc']}" for s in out["sources"])
-        body = f"// Exported from the documents: {sources}\nconst {variable} = {body};\n"
-    if len(body.encode()) > EXPORT_MAX_BYTES:
-        return {"error": f"that is over {EXPORT_MAX_BYTES // 1_000_000} MB; select fewer columns or rows, or serve it"}
-    target.parent.mkdir(parents=True, exist_ok=True)
-    previous = _keep_version(target)
-    target.write_text(body)
+    suffix = target.suffix.lower()
+    if suffix in (".csv", ".xlsx"):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        previous = _keep_version(target)
+        try:
+            if suffix == ".csv":
+                _write_csv(target, out["columns"], out["rows"])
+            else:
+                _write_sheet(target, sheet, out["columns"], out["rows"])
+        except (OSError, ValueError) as e:
+            return {"error": f"the file could not be written: {type(e).__name__}"}
+        if target.stat().st_size > EXPORT_MAX_BYTES:
+            target.unlink()
+            return {"error": f"that is over {EXPORT_MAX_BYTES // 1_000_000} MB; select fewer columns or rows"}
+    else:
+        body = json.dumps(records, ensure_ascii=False, default=str)
+        if suffix == ".js":
+            sources = "; ".join(f"{Path(s['path']).name} {s['loc']}" for s in out["sources"])
+            body = f"// Exported from the documents: {sources}\nconst {variable} = {body};\n"
+        if len(body.encode()) > EXPORT_MAX_BYTES:
+            return {"error": f"that is over {EXPORT_MAX_BYTES // 1_000_000} MB; select fewer columns or rows, or serve it"}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        previous = _keep_version(target)
+        target.write_text(body)
     result = {"path": path, "rows": len(records), "columns": out["columns"], "truncated": out["truncated"],
               "bytes": target.stat().st_size, "sources": [{**s, "path": Path(s["path"]).name} for s in out["sources"]],
               "first_row": records[0] if records else None}  # fmt: skip
-    if target.suffix == ".js":
+    if suffix == ".xlsx":
+        result["sheet"] = sheet
+    if suffix == ".js":
         result["use"] = f'<script src="{target.name}"></script> before the page script, then read {variable}'
     return result | {"previous_version": previous} if previous else result
 
@@ -725,30 +803,138 @@ def check_page(
             "images": scan.images, "image_sites": sorted({h for h in outside if h})[:5]}  # fmt: skip
 
 
+# export_pdf (ADR-062): print a workspace page with headless Chromium, so charts its scripts draw are
+# in the PDF. No network: every host name fails to resolve and every request goes to a closed proxy.
+PDF_BROWSERS = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Chromium.app/Contents/MacOS/Chromium", "/usr/bin/chromium", "/usr/bin/chromium-browser")
+PDF_TIMEOUT_S = 40   # under the policy timeout; the Pi prints a small page in about 4 s
+PDF_SCRIPT_MS = 4000  # how long the page's scripts may run before printing
+PDF_PAGE = {"portrait": "A4 portrait", "landscape": "A4 landscape"}
+
+
+def _pdf_browser() -> str | None:
+    return next((b for b in PDF_BROWSERS if os.access(b, os.X_OK)), None)
+
+
+def _print_pdf(page: Path, out: Path, orientation: str) -> str | None:
+    """Print ``page`` to ``out``. Returns an error to speak, or None. The page is copied next to
+    itself with an @page size, so its own scripts and styles load by the same relative paths."""
+    browser = _pdf_browser()
+    if not browser:
+        return "this machine has no Chromium or Chrome to print with"
+    tmp = workspace_dir() / ".tmp"
+    tmp.mkdir(exist_ok=True)
+    stamp = uuid.uuid4().hex[:8]
+    copy = page.parent / f".print-{stamp}.html"
+    profile = tmp / f"pdf-profile-{stamp}"
+    partial = tmp / f"pdf-{stamp}.pdf"
+    style = f"<style>@page {{ size: {PDF_PAGE[orientation]}; margin: 12mm; }}</style>"
+    html = page.read_text(errors="replace")
+    head = re.search(r"<head[^>]*>", html, re.I)
+    copy.write_text(html[: head.end()] + style + html[head.end():] if head else style + html)
+    args = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+            "--disable-extensions", "--disable-sync", f"--user-data-dir={profile}",
+            "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=127.0.0.1:9", "--no-pdf-header-footer",
+            f"--virtual-time-budget={PDF_SCRIPT_MS}", f"--print-to-pdf={partial}", copy.resolve().as_uri()]  # fmt: skip
+    env = {"HOME": str(tmp), "PATH": SAFE_PATH, "TMPDIR": str(tmp)}
+    try:
+        subprocess.run(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=PDF_TIMEOUT_S, start_new_session=True)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return f"printing took over {PDF_TIMEOUT_S} seconds and was stopped"
+    except OSError:
+        return "the browser could not start to print"
+    finally:
+        copy.unlink(missing_ok=True)
+        shutil.rmtree(profile, ignore_errors=True)
+    if not partial.is_file() or partial.stat().st_size == 0:
+        partial.unlink(missing_ok=True)
+        return "the browser printed nothing"
+    partial.replace(out)
+    return None
+
+
+def _pdf_pages(path: Path) -> int | None:
+    try:
+        import pypdfium2
+
+        return len(pypdfium2.PdfDocument(str(path)))
+    except Exception:  # noqa: BLE001, a count is a nicety
+        return None
+
+
+@mcp.tool(
+    annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False}
+)
+def export_pdf(
+    page: Annotated[str, Field(min_length=1, description="HTML page in the workspace to print")],
+    path: Annotated[str, Field(min_length=1, description="PDF file to write in the workspace, ending .pdf")],
+    orientation: Literal["portrait", "landscape"] = "portrait",
+) -> dict:
+    """Print a page from the workspace to a PDF in the workspace, the way a browser prints it: charts
+    its scripts draw are included, and every table row is printed. Pictures from other sites are left
+    out, because printing has no network. Returns the page count."""
+    try:
+        source = inside(page, [workspace_dir()])
+        target = inside(path, [workspace_dir()])
+    except OutsideRoots as e:
+        return {"error": str(e)}
+    if source.suffix.lower() not in BROWSER_FILES:
+        return {"error": "export_pdf prints HTML pages only"}
+    if not source.is_file():
+        return {"error": f"no file at {page}"}
+    if target.suffix.lower() != ".pdf":
+        return {"error": "the PDF path must end in .pdf"}
+    if not _live():
+        return _mock("export_pdf", page=page, path=path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    previous = _keep_version(target)
+    if error := _print_pdf(source, target, orientation):
+        return {"error": error}
+    result = {"path": path, "pages": _pdf_pages(target), "bytes": target.stat().st_size}
+    return result | {"previous_version": previous} if previous else result
+
+
 @mcp.tool(
     annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True}
 )
 def open_in_browser(
-    path: Annotated[str, Field(min_length=1, description="HTML file, relative to the workspace")],
+    path: Annotated[str, Field(min_length=1, description="HTML or PDF file, or a project folder, in the workspace")],
 ) -> dict:
-    """Open an HTML file from the workspace in the user's web browser."""
+    """Open an HTML page or a PDF from the workspace on the user's screen. A project folder's name
+    opens its index.html; a wrong name returns the projects there are."""
     try:
         target = inside(path, [workspace_dir()])
     except OutsideRoots as e:
         return {"error": str(e)}
-    if target.suffix.lower() not in BROWSER_FILES:
-        return {"error": "only HTML files can be opened in the browser"}
+    if target.is_dir():
+        target = target / "index.html"
+        if not target.is_file():
+            return {"error": f"{path} has no index.html"}
+    elif not target.suffix and not target.exists():
+        return {"error": f"no project named {path}", "projects": _projects()}
+    if target.suffix.lower() not in OPEN_FILES:
+        return {"error": "only HTML pages and PDF files can be opened"}
     if not target.is_file():
         return {"error": f"no file at {path}"}
     if not _live():
         return _mock("open_in_browser", path=path)
-    return _open(str(target)) or {"opened": target.name}
+    # The Pi's desktop opens a PDF in LibreOffice Draw, which is slow and edits it: use the browser.
+    browser = _pdf_browser() if target.suffix.lower() == ".pdf" and sys.platform == "linux" else None
+    return _open(str(target), browser) or {"opened": target.name}
 
 
-def _open(target: str) -> dict | None:
-    """Hand one file or one address to the system opener, as an argument list with no shell.
-    Returns an error to speak, or None when the browser took it."""
-    opener = shutil.which("open" if sys.platform == "darwin" else "xdg-open", path=SAFE_PATH)
+def _projects() -> list[str]:
+    """The workspace folders with an index.html, newest first, so a wrong name finds the right one."""
+    root = workspace_dir()
+    found = [d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".") and (d / "index.html").is_file()]
+    return [d.name for d in sorted(found, key=lambda d: -(d / "index.html").stat().st_mtime)][:20]
+
+
+def _open(target: str, opener: str | None = None) -> dict | None:
+    """Hand one file or one address to the system opener (or ``opener``, a fixed browser path), as
+    an argument list with no shell. Returns an error to speak, or None when the browser took it."""
+    opener = opener or shutil.which("open" if sys.platform == "darwin" else "xdg-open", path=SAFE_PATH)
     if not opener:
         return {"error": "this machine has no way to open a browser"}
     env = {k: os.environ[k] for k in BROWSER_ENV if k in os.environ} | {"PATH": SAFE_PATH}

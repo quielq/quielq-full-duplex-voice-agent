@@ -263,6 +263,11 @@
   #work-files span { padding: 2px 8px; border-radius: 6px; background: var(--card-2); color: var(--muted); font-size: 13px;
                      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   #work-files span:first-child { color: var(--text); }
+  #work-exports { margin-top: 6px; }
+  #work-exports small { display: block; margin-bottom: 2px; color: var(--muted); font-size: 12px; }
+  #work-exports div { display: flex; flex-wrap: wrap; gap: 4px; }
+  #work-exports span { padding: 2px 8px; border-radius: 6px; background: color-mix(in srgb, #7ab8ff 18%, var(--card-2));
+                       color: var(--text); font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
   #work-url { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, #7ee0a1 14%, var(--card-2));
               font: 600 15px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
   #work-url small { display: block; margin-bottom: 2px; color: var(--muted); font: 500 12px system-ui, sans-serif; }
@@ -414,6 +419,7 @@
         <div id="work-folder"></div>
         <div id="work-meta"></div>
         <div id="work-files"></div>
+        <div id="work-exports" hidden><small>Exported</small><div></div></div>
         <div id="work-url" hidden><small></small><span></span></div>
       </div>
       <div class="card"><h2>Lights</h2><div id="lights"></div></div>
@@ -689,7 +695,13 @@
     const files = $("work-files");
     files.textContent = "";
     for (const f of w.files || []) files.append(el("span", "", f));
-    if ((w.count || 0) > (w.files || []).length) files.append(el("span", "", `+${w.count - w.files.length} more`));
+    if ((w.count || 0) > (w.files || []).length + (w.exports || []).length)
+      files.append(el("span", "", `+${w.count - w.files.length - (w.exports || []).length} more`));
+    const exports = $("work-exports");
+    exports.hidden = !(w.exports || []).length;
+    const list = exports.querySelector("div");
+    list.textContent = "";
+    for (const f of w.exports || []) list.append(el("span", "", f));
     // Where to see it: the public link first, then a running service, then this screen.
     const [label, where] = w.url ? ["Live at", w.url]
       : w.address ? ["Running at", w.address]

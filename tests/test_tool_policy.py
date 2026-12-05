@@ -188,6 +188,27 @@ async def test_a_short_yes_follows_the_question_in_context(policy, monkeypatch):
     assert roles == [("tool", "done"), ("assistant", "Open 1. Should I do that?"), ("user", "Yes.")]
 
 
+async def test_a_call_from_an_eager_turn_writes_to_the_conversation_not_its_copy(policy, monkeypatch):
+    """Dec 5 Pi run: every write-back logged write_back_missed. A call from an eager end of turn
+    carries the provisional copy Pipecat ran the reply on; the aggregator writes the tool message
+    to the real context, so the model kept reading needs_confirmation after the open (ADR-062)."""
+    _replace_params(monkeypatch)
+    speaker(policy)
+    params = fake_params("open_in_browser")
+    real = params.context                      # where the aggregator puts the tool message
+    params.context = SimpleNamespace(messages=[])  # the provisional copy the call carries
+    params.context.add_message = params.context.messages.append
+    policy.context = real
+    rule = ToolRule("open_in_browser", "confirm", 0.0, 10.0, readback="Open {a}. Should I do that?")
+    await policy.handle(rule, Calls(), params)
+    assert policy.on_transcript("Yes.").decision == "confirmed"
+    await policy.settled()
+    roles = [(m["role"], m["content"] if m["role"] != "tool" else json.loads(m["content"])["status"])
+             for m in real.messages]  # fmt: skip
+    assert roles == [("tool", "done"), ("assistant", "Open 1. Should I do that?"), ("user", "Yes.")]
+    assert params.context.messages == [] and "write_back_missed" not in decisions(policy)
+
+
 async def test_a_longer_yes_is_left_to_the_transcript(policy, monkeypatch):
     # Over answer_max_words the transcript itself reaches the LLM, so it is not added twice.
     _replace_params(monkeypatch)
@@ -560,6 +581,8 @@ async def test_no_answer_means_no(policy, monkeypatch):
     await asyncio.sleep(0.05)
     assert inner.count == 0
     assert "denied_timeout" in decisions(policy)
+    message = json.loads(params.context.messages[0]["content"])
+    assert message["status"] == "not_done" and "call t again" in message["note"]  # ADR-062
 
 
 async def test_timeout_counts_the_call_only(policy, monkeypatch):
