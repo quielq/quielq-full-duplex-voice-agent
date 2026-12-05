@@ -53,6 +53,25 @@ def test_a_failed_llm_call_is_spoken_once(cfg, tmp_path, monkeypatch):
     assert "reply_timeout" not in names
 
 
+class SilentSentenceLLM(RuleBasedLLMService):
+    """Passes up what Pipecat's TTS reports for a sentence with nothing to say, then replies."""
+
+    async def _respond(self, context) -> None:
+        await self.push_error(error_msg="TTS context 6ccff731 completed with no audio")
+        await super()._respond(context)
+
+
+def test_one_silent_tts_sentence_is_not_an_error_to_speak(cfg, tmp_path, monkeypatch):
+    """Dec 5: "Sorry, I had trouble with that" in the middle of a build (ADR-062)."""
+    from harness.recovery import harmless
+
+    monkeypatch.setattr("harness.bot.build_llm", lambda *a, **k: SilentSentenceLLM())
+    result = run(cfg, tmp_path, say="what time is it")
+    assert cfg.profile["recovery"]["llm_error_phrase"] not in result.spoken_text
+    assert "llm_error_spoken" not in [e["event"] for e in events(result)]
+    assert not harmless("3 consecutive TTS contexts completed with no audio")
+
+
 
 
 def _cap_hit_by(provider, monkeypatch):
